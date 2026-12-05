@@ -1,4 +1,4 @@
-﻿const CACHE = 'treino-2026-v2';
+﻿const CACHE = 'treino-2026-v3';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

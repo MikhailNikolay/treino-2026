@@ -95,8 +95,8 @@ li{margin:3px 0}
 </nav>
 <input type="file" id="impfile" accept=".json,application/json" style="display:none">
 <script>
-const KEY = 'treino2026_v1';
-const DEFAULT_START = '2026-11-02';
+const KEY = 'treino2026_v2';
+const DEFAULT_START = '2026-12-05';
 const WEEKS = 8;
 const DIAS = ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
 const DIAS_C = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
@@ -187,7 +187,7 @@ function br(s) { const d = pd(s); return pad(d.getDate()) + '/' + pad(d.getMonth
 function wkOf(s) { const n = diff(db.settings.start, s); return n < 0 ? 0 : Math.floor(n / 7) + 1; }
 const wd = s => pd(s).getDay();
 function weekDates(w) { const b = add(db.settings.start, (w - 1) * 7); return [0,1,2,3,4,5,6].map(i => add(b, i)); }
-function sundayOf(w) { return add(db.settings.start, 7 * w - 1); }
+function sundayOf(w) { return weekDates(w).find(d => wd(d) === 0) || weekDates(w)[6]; }
 const cw = w => Math.min(Math.max(w, 1), WEEKS);
 
 function get(p) { return p.split('.').reduce((o, k) => o == null ? undefined : o[k], db); }
@@ -280,7 +280,7 @@ function vHoje() {
 
   if (w === 0) {
     const falta = diff(d, db.settings.start);
-    h += `<div class="banner">O programa começa na segunda, <b>${br(db.settings.start)}</b> (falta${falta > 1 ? 'm' : ''} ${falta} dia${falta > 1 ? 's' : ''}). Antes disso, faça a medição inicial abaixo. Dá pra mudar a data de início na aba <b>Mais</b>.
+    h += `<div class="banner">O programa começa em <b>${br(db.settings.start)}</b> (falta${falta > 1 ? 'm' : ''} ${falta} dia${falta > 1 ? 's' : ''}). Antes disso, faça a medição inicial abaixo. Dá pra mudar a data de início na aba <b>Mais</b>.
       <div style="margin-top:8px"><button class="btn sm" data-date="${db.settings.start}">Ver o primeiro dia</button></div></div>`;
     return h + cardMedidas(0);
   }
@@ -481,7 +481,7 @@ function vMais() {
     <p class="mut">Tudo que você preenche fica salvo automaticamente <b>neste navegador, neste aparelho</b>. Se limpar os dados do navegador ou trocar de aparelho, perde. Faça backup de vez em quando — no celular dá pra mandar direto pro Drive ou WhatsApp.</p>
     <p>${n} dia${n === 1 ? '' : 's'} registrado${n === 1 ? '' : 's'} · último backup: <b>${db.lastExport ? br(db.lastExport) : 'nunca'}</b></p>
     <div class="row"><button class="btn pri" data-act="export">Fazer backup</button><button class="btn" data-act="import">Restaurar backup</button></div></div>
-    <div class="card"><h2>📆 Início do programa</h2><p class="mut">Sempre começa numa segunda. Se escolher outro dia, uso a segunda daquela semana.</p>
+    <div class="card"><h2>📆 Início do programa</h2><p class="mut">Dia 1 do ciclo. Pode ser qualquer dia da semana — o calendário de força/corrida continua no dia da semana (sábado = bloco longo, etc.).</p>
     <input type="date" id="startdate" value="${db.settings.start}"></div>
     <div class="card"><h2>🗑️ Apagar tudo</h2><p class="mut">Remove todos os registros deste navegador. Faça backup antes.</p><button class="btn danger" data-act="reset">Apagar todos os dados</button></div>`;
 }
@@ -582,9 +582,8 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'exsel') { st.exHist = t.value; render(); }
   if (t.id === 'startdate' && t.value) {
-    const off = (pd(t.value).getDay() + 6) % 7;
-    db.settings.start = add(t.value, -off); st.week = null; save(); render();
-    toast('Início: segunda ' + br(db.settings.start));
+    db.settings.start = t.value; st.week = null; save(); render();
+    toast('Início: ' + br(db.settings.start));
   }
   if (t.id === 'impfile' && t.files[0]) {
     t.files[0].text().then(txt => {

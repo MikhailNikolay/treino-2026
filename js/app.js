@@ -74,7 +74,7 @@ function ring(v, max, color) {
 // ---------- estado da tela ----------
 const TABS = [['inicio', 'Início', 'home'], ['historico', 'Histórico', 'calendar'], ['comida', 'Comida', 'food'], ['plano', 'Plano', 'list'], ['perfil', 'Perfil', 'user']];
 const ui = {tab: 'inicio', open: false, pickW: null, month: null, edit: null, draft: null, tip: false, sw: 0, lastBeep: -1, cardioEdit: false,
-  run: false, lock: false, watch: null, gpsErr: '', runSave: 0, food: 'hoje', foodEdit: false, pf: {}};
+  run: false, lock: false, watch: null, gpsErr: '', runSave: 0, food: 'hoje', foodEdit: false, pf: {}, pesar: {busca: '', f: null, g: ''}};
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
 S.setOnSaved((ok, quiet) => { if (!ok) toast('Não consegui salvar neste navegador. Faça um backup no Perfil.'); else if (!quiet) scheduleSync(2500); });
@@ -535,13 +535,47 @@ function celebrate(antes, dep, sid) {
 // ---------- Alimentação ----------
 const metasHoje = () => Food.metas(S.perfil());
 const foodDia = date => { const f = S.db.food[date]; return (f && f.d) || Food.diaDaData(S.pd(date)); };
-const protDe = (f, pl) => Math.round(pl.refs.reduce((a, r) => a + (f.r && f.r[r.slot] ? r.p : 0), 0) + (f.ex || 0) * 25);
+// Proteína e calorias do dia: refeições marcadas + toques de 25 g + o que foi pesado na balança.
+function totais(f, pl) {
+  let p = (f.ex || 0) * 25, k = (f.ex || 0) * 160;
+  for (const r of pl.refs) if (f.r && f.r[r.slot]) { p += r.p; k += r.kcal; }
+  for (const w of f.w || []) { const F = Food.PESAR[w.f]; if (F) { p += F.p * w.q; k += F.kcal * w.q; } }
+  return {p: Math.round(p), k: Math.round(k)};
+}
+const semAcento = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function pesarLista() {
+  const b = semAcento(ui.pesar.busca || '');
+  return Object.entries(Food.PESAR).filter(([, F]) => !b || semAcento(F.n).includes(b)).sort((x, y) => x[1].n.localeCompare(y[1].n))
+    .map(([id, F]) => `<button data-pesar="${id}"><span><b>${esc(F.n)}</b><em>${Math.round(F.kcal * 100)} kcal · ${fmt(F.p * 100)} g de proteína por 100 ${F.ml ? 'ml' : 'g'}</em></span>${ic('chev')}</button>`).join('')
+    || '<p class="mut">Não achei esse alimento. Tente outro nome ou use o botão de 25 g de proteína.</p>';
+}
+function pesarTxt() {
+  const F = Food.PESAR[ui.pesar.f], g = S.num(ui.pesar.g);
+  return g > 0 ? `<b>${Math.round(F.kcal * g)} kcal</b> e <b>${fmt(F.p * g)} g</b> de proteína` : 'Digite o peso para ver as calorias e a proteína.';
+}
+function sheetPesar() {
+  const st = ui.pesar;
+  if (st.f) {
+    const F = Food.PESAR[st.f];
+    openSheet(`<h3>${esc(F.n)}</h3><p class="mut">Em 100 ${F.ml ? 'ml' : 'g'}: ${Math.round(F.kcal * 100)} kcal e ${fmt(F.p * 100)} g de proteína.</p>
+      <label style="margin-top:14px">Quanto a balança mostrou, em ${F.ml ? 'ml' : 'gramas'}<input id="pesar-g" inputmode="decimal" autocomplete="off" value="${esc(st.g)}" placeholder="ex.: 150"></label>
+      <div class="pesar-res" id="pesar-res">${pesarTxt()}</div>
+      <button class="btn pri full" data-act="pesar-add">Adicionar ao dia</button>
+      <button class="btn full ghost" data-act="pesar-voltar">Escolher outro alimento</button>`);
+    return setTimeout(() => { const i = $('#pesar-g'); if (i) i.focus(); }, 320);
+  }
+  openSheet(`<h3>Registrar pelo peso</h3><p class="mut">Zere a balança com o prato em cima, coloque a comida e veja os gramas.</p>
+    <input id="pesar-busca" placeholder="Procurar alimento..." autocomplete="off" value="${esc(st.busca)}" style="margin:12px 0">
+    <div class="pick" id="pesar-lista">${pesarLista()}</div>
+    <button class="btn full ghost" data-act="sheet-close">Fechar</button>`);
+}
 function comer(fn) {
   const m = metasHoje(), date = S.today();
   if (!m) return;
   const f = S.db.food[date] || (S.db.food[date] = {r: {}, ex: 0, a: 0}), antes = f.p || 0;
   fn(f);
-  f.p = protDe(f, Food.plano(foodDia(date), m.kcal)); f.pm = m.prot; f.am = Math.round(m.aguaL * 2); f.updatedAt = Date.now();
+  const tt = totais(f, Food.plano(foodDia(date), m.kcal));
+  f.p = tt.p; f.k = tt.k; f.pm = m.prot; f.am = Math.round(m.aguaL * 2); f.updatedAt = Date.now();
   S.saveNow(); render();
   if (antes < f.pm && f.p >= f.pm) { confetti(); beep(880, 120); setTimeout(() => beep(1175, 260), 140); toast('Meta de proteína batida! +20 XP'); }
 }
@@ -575,7 +609,7 @@ function formPerfil() {
 function vComidaHoje() {
   const m = metasHoje();
   if (!m || ui.foodEdit) return formPerfil();
-  const date = S.today(), f = S.db.food[date] || {r: {}, ex: 0, a: 0}, pl = Food.plano(foodDia(date), m.kcal), p = protDe(f, pl), am = Math.round(m.aguaL * 2);
+  const date = S.today(), f = S.db.food[date] || {r: {}, ex: 0, a: 0}, pl = Food.plano(foodDia(date), m.kcal), tt = totais(f, pl), p = tt.p, am = Math.round(m.aguaL * 2);
   const obj = {manter: 'Comer o que gasta, com proteína alta: ganha músculo sem engordar.', ganhar: 'Um pouco acima do que gasta, para ganhar peso devagar.', perder: 'Um pouco abaixo do que gasta, com proteína alta para não perder músculo.'}[S.db.settings.objetivo || 'manter'];
   return `<div class="comida">
     <section class="card"><div class="eyebrow">Sua meta por dia</div>
@@ -584,7 +618,11 @@ function vComidaHoje() {
       <div class="links"><button data-act="pf-edit">Mudar peso ou dados</button></div></section>
     <section class="card"><div class="eyebrow">Hoje</div>
       ${barraProt(p, m.prot)}
+      <div class="kcalbar"><div class="row between"><span class="mut sm">Calorias (aproximado)</span><span class="mut sm"><b>${tt.k.toLocaleString('pt-BR')}</b> de ${m.kcal.toLocaleString('pt-BR')}</span></div><div class="bar sm"><i style="width:${Math.min(100, tt.k / m.kcal * 100).toFixed(0)}%"></i></div></div>
       <div class="extra"><span class="mut sm">Comeu proteína fora do cardápio? Cada toque soma 25 g (um bife, 4 ovos, uma dose de whey).</span><div class="pm"><button data-ex="-1" aria-label="Menos">${ic('minus')}</button><b>${f.ex || 0}</b><button data-ex="1" aria-label="Mais">${ic('plus')}</button></div></div>
+      <div class="lbl">Pesou na balança?</div>
+      ${(f.w || []).map((w, i) => { const F = Food.PESAR[w.f]; return F ? `<div class="wrow"><span><b>${w.q} ${F.ml ? 'ml' : 'g'}</b> de ${esc(F.n.toLowerCase())}</span><em>${Math.round(F.kcal * w.q)} kcal · ${Math.round(F.p * w.q)} g</em><button data-wdel="${i}" aria-label="Remover">${ic('x')}</button></div>` : ''; }).join('')}
+      <button class="btn pesarbtn" data-act="pesar">${ic('plus')} Registrar pelo peso</button>
       <div class="lbl">Água: cada gota é meio litro</div>
       <div class="drops">${Array.from({length: am}, (_, i) => `<button class="${i < (f.a || 0) ? 'on' : ''}" data-agua="${i + 1}" aria-label="${(i + 1) * 500} ml">${ic('drop')}</button>`).join('')}</div>
       <label class="switch"><input type="checkbox" data-cr="1" ${f.cr ? 'checked' : ''}><span>Creatina de hoje (5 g)</span></label></section>
@@ -969,6 +1007,8 @@ document.addEventListener('input', e => {
   if (t.dataset.en && ui.edit) ui.edit.s.items[t.dataset.en].note = t.value;
   if (t.dataset.ef && ui.edit && t.dataset.ef === 'note') ui.edit.s.note = t.value;
   if (t.id === 'wk-note' && a) { a.note = t.value; S.save(); }
+  if (t.id === 'pesar-busca') { ui.pesar.busca = t.value; $('#pesar-lista').innerHTML = pesarLista(); }
+  if (t.id === 'pesar-g') { ui.pesar.g = t.value; $('#pesar-res').innerHTML = pesarTxt(); }
 });
 document.addEventListener('change', e => {
   const t = e.target, a = A();
@@ -1004,6 +1044,7 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => {
   const a = A();
   if (e.key === 'Escape' && $('#sheet').classList.contains('on')) return closeSheet();
+  if (e.key === 'Enter' && e.target.id === 'pesar-g') { e.preventDefault(); const b = $('[data-act="pesar-add"]'); if (b) b.click(); return; }
   if (e.key === 'Enter' && a && ui.open && !$('#sheet').classList.contains('on') && e.target.tagName !== 'TEXTAREA') {
     if (a.phase === 'set') { e.preventDefault(); setDone(); }
     else if (a.phase === 'warm') { e.preventDefault(); a.phase = 'set'; S.saveNow(); render(true); }
@@ -1020,6 +1061,8 @@ document.addEventListener('click', e => {
   if ((b = q('[data-meal]'))) return comer(f => { f.r = f.r || {}; if (f.r[b.dataset.meal]) delete f.r[b.dataset.meal]; else f.r[b.dataset.meal] = 1; });
   if ((b = q('[data-ex]'))) return comer(f => { f.ex = Math.max(0, (f.ex || 0) + +b.dataset.ex); });
   if ((b = q('[data-agua]'))) return comer(f => { const n = +b.dataset.agua; f.a = f.a === n ? n - 1 : n; });
+  if ((b = q('[data-pesar]'))) { ui.pesar.f = b.dataset.pesar; ui.pesar.g = ''; return sheetPesar(); }
+  if ((b = q('[data-wdel]'))) return comer(f => { (f.w || []).splice(+b.dataset.wdel, 1); });
   if ((b = q('[data-rec]'))) return sheetMeal(b.dataset.rec);
   if ((b = q('[data-base]'))) return sheetBase(b.dataset.base);
   if ((b = q('[data-buy]'))) { const c = S.db.settings.compras || (S.db.settings.compras = {}); if (c[b.dataset.buy]) delete c[b.dataset.buy]; else c[b.dataset.buy] = 1; S.save(); return render(); }
@@ -1133,6 +1176,15 @@ document.addEventListener('click', e => {
       const c = {min: Math.round(((base.min || 0) + u.s / 60) * 10) / 10, km: Math.round(((base.km || 0) + u.m / 1000) * 100) / 100, runs: [...(base.runs || []), u].slice(-6), updatedAt: Date.now()};
       runClear(); closeSheet(); ui.tab = 'inicio';
       return putCardio(date, c);
+    }
+    case 'pesar': ui.pesar = {busca: '', f: null, g: ''}; return sheetPesar();
+    case 'pesar-voltar': ui.pesar.f = null; return sheetPesar();
+    case 'pesar-add': {
+      const id = ui.pesar.f, g = Math.round(S.num(ui.pesar.g));
+      if (!(g >= 1 && g <= 3000)) return toast('Digite o peso que a balança mostrou.');
+      closeSheet();
+      comer(f => { (f.w = f.w || []).push({f: id, q: g}); });
+      return toast('Registrado.');
     }
     case 'pf-edit': ui.foodEdit = true; return render(true);
     case 'pf-cancel': ui.foodEdit = false; return render(true);

@@ -93,7 +93,53 @@ export const MEALS = {
 };
 
 // Dicas para quando não dá para seguir o cardápio. regra = a ideia em uma frase; faz = o que escolher; evita = onde ir com calma.
+// Alimentos para registrar pelo peso da balança. kcal e p (proteína, g) por 1 g (ou 1 ml quando ml: 1).
+export const PESAR = {
+  arroz: {n: 'Arroz branco cozido', kcal: 1.30, p: 0.025},
+  arrozInt: {n: 'Arroz integral cozido', kcal: 1.24, p: 0.026},
+  feijao: {n: 'Feijão cozido (com caldo)', kcal: 0.76, p: 0.048},
+  lentilha: {n: 'Lentilha cozida', kcal: 0.93, p: 0.063},
+  macarraoC: {n: 'Macarrão cozido', kcal: 1.30, p: 0.045},
+  macarrao: {n: 'Macarrão cru', kcal: 3.6, p: 0.12},
+  cuscuz: {n: 'Cuscuz de milho pronto', kcal: 1.13, p: 0.022},
+  aveia: {n: 'Aveia em flocos', kcal: 3.85, p: 0.14},
+  paoFr: {n: 'Pão francês', kcal: 3.0, p: 0.08},
+  paoForma: {n: 'Pão de forma', kcal: 2.53, p: 0.12},
+  batata: {n: 'Batata inglesa cozida', kcal: 0.52, p: 0.012},
+  batatad: {n: 'Batata-doce cozida', kcal: 0.77, p: 0.006},
+  mandioca: {n: 'Mandioca cozida', kcal: 1.25, p: 0.006},
+  frango: {n: 'Frango desfiado ou cozido (peito)', kcal: 1.60, p: 0.31},
+  frangoG: {n: 'Peito de frango grelhado', kcal: 1.59, p: 0.32},
+  sobrecoxa: {n: 'Sobrecoxa de frango assada, sem pele', kcal: 2.3, p: 0.29},
+  moida: {n: 'Carne moída refogada', kcal: 2.2, p: 0.27},
+  bife: {n: 'Bife bovino grelhado (patinho, alcatra)', kcal: 2.2, p: 0.33},
+  porco: {n: 'Lombo de porco assado', kcal: 2.1, p: 0.35},
+  tilapia: {n: 'Filé de tilápia grelhado', kcal: 1.28, p: 0.26},
+  atum: {n: 'Atum em lata, escorrido', kcal: 1.66, p: 0.26},
+  sardinha: {n: 'Sardinha em lata, escorrida', kcal: 2.0, p: 0.24},
+  linguica: {n: 'Linguiça de frango grelhada', kcal: 2.4, p: 0.18},
+  ovo: {n: 'Ovo (sem a casca)', kcal: 1.43, p: 0.13},
+  queijo: {n: 'Queijo muçarela', kcal: 3.0, p: 0.23},
+  queijoB: {n: 'Queijo minas frescal', kcal: 2.64, p: 0.17},
+  iogurte: {n: 'Iogurte natural', kcal: 0.6, p: 0.035},
+  leite: {n: 'Leite integral', kcal: 0.6, p: 0.032, ml: 1},
+  whey: {n: 'Whey em pó', kcal: 4.0, p: 0.8},
+  pasta: {n: 'Pasta de amendoim', kcal: 6.0, p: 0.25},
+  amendoim: {n: 'Amendoim torrado', kcal: 6.06, p: 0.22},
+  banana: {n: 'Banana (sem a casca)', kcal: 0.92, p: 0.013},
+  maca: {n: 'Maçã', kcal: 0.56, p: 0.003},
+  laranja: {n: 'Laranja (sem a casca)', kcal: 0.37, p: 0.01},
+  abacate: {n: 'Abacate', kcal: 0.96, p: 0.012},
+  oleo: {n: 'Óleo ou azeite', kcal: 8.84, p: 0, ml: 1},
+  manteiga: {n: 'Manteiga', kcal: 7.3, p: 0.004},
+  acucar: {n: 'Açúcar', kcal: 3.87, p: 0},
+  chocolate: {n: 'Chocolate ao leite', kcal: 5.4, p: 0.07}
+};
+
 export const DICAS = [
+  {n: 'Usando a balança de cozinha', regra: 'Pese por algumas semanas para treinar o olho. Depois não precisa pesar tudo.',
+    faz: ['Coloque o prato vazio na balança e aperte o botão de zerar (tara). Aí coloque a comida.', 'Arroz, feijão, frango e carne: pese já cozidos, como estão nas receitas.', 'Macarrão, aveia e flocão de milho: pese crus, antes de preparar.', 'Ao pesar, repare quantas colheres deu. Na próxima vez você já sabe a medida sem a balança.', 'Comeu algo fora do cardápio? Use "Registrar pelo peso" na aba Hoje: escolha o alimento e digite os gramas.'],
+    evita: ['Pesar salada e legumes: têm tão poucas calorias que não vale o trabalho.', 'Marcar a refeição do cardápio e também registrar o mesmo prato pelo peso: conta duas vezes.']},
   {n: 'Restaurante por quilo ou self-service', regra: 'Monte o prato começando pela proteína.',
     faz: ['Primeiro a proteína: carne, frango, peixe ou ovos, numa porção do tamanho da sua mão aberta (uns 150 g).', 'Depois arroz e feijão: 4 colheres de arroz e 1 concha de feijão.', 'Complete metade do prato com salada e legumes.', 'Para beber: água ou refrigerante zero.'],
     evita: ['Fritos e empanados (batata frita, bife à milanesa, pastel).', 'Massas com molho branco, maionese e farofa: pouca proteína e muita caloria.', 'Repetir o prato. Se ainda tiver fome, repita só a proteína e a salada.']},

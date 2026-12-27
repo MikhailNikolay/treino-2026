@@ -199,6 +199,30 @@ export function perfil() {
   return {peso: pesoAtual(), altura: s.altura, idade: s.nasc ? new Date().getFullYear() - s.nasc : 0, sexo: s.sexo || 'm', treinos: s.metaForca, objetivo: s.objetivo || 'manter'};
 }
 
+// ---------- medidas do corpo e séries para os gráficos ----------
+export const MEDIDAS = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['peito', 'Peito', 'cm'], ['ombros', 'Ombros', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm']];
+export function bodyList() {
+  return Object.entries(db.body).filter(([d, b]) => b && !b.deleted && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort((a, b) => a[0] < b[0] ? -1 : 1);
+}
+export function setBody(date, vals) {
+  const b = {updatedAt: Date.now()};
+  for (const [k] of MEDIDAS) if (vals[k] > 0) b[k] = vals[k];
+  if (Object.keys(b).length === 1) b.deleted = true;
+  db.body[date] = b; saveNow();
+}
+// Melhor série de cada treino para um exercício: v = força estimada (kg), repetições ou segundos.
+export function exSerie(ex) {
+  const e = EX[ex], out = [];
+  for (const s of sessionsSorted()) {
+    const it = s.items.find(x => x.ex === ex && x.sets.length);
+    if (!it) continue;
+    let mx = 0, best = null;
+    for (const st of it.sets) { const sc = score(e, st); if (sc > mx) { mx = sc; best = st; } }
+    if (best) out.push({d: s.date, v: Math.round(mx * 10) / 10, set: best});
+  }
+  return out;
+}
+
 // ---------- sincronização entre aparelhos ----------
 // Cada registro (treino, cárdio, medida) sobe com a hora em que foi alterado; vale sempre o mais novo.
 export const SYNC_URL = 'https://treino-sync.lamamuniz2304.workers.dev/sync';
@@ -318,6 +342,9 @@ export function stats() {
     const wk = agg(monday(d)); wk.km += c.km || 0; wk.dias.add(d);
     xp += cardioMeta(c) ? 30 : 15;
   }
+  const pesoSem = new Set();
+  for (const [d, b] of Object.entries(db.body)) if (d <= t && b && !b.deleted && b.peso > 0) pesoSem.add(monday(d));
+  xp += pesoSem.size * 15; tot.pesagens = pesoSem.size;
   for (const [d, f] of Object.entries(db.food)) {
     if (d > t || !f || f.deleted || !(f.pm > 0) || !(f.p >= f.pm)) continue;
     tot.protDias++; xp += 20;
@@ -350,7 +377,7 @@ export function stats() {
   const semana = [0, 1, 2, 3, 4, 5, 6].map(i => { const d = add(wkNow, i); return {d, forca: forca.has(d), cardio: cardio.has(d)}; });
   const st = {xp, nivel: levelInfo(xp), streak, best: bestRun, gap, forca, cardio, tot, prs, bestSet,
     semana, semanaForca: semana.filter(x => x.forca).length, semanaCardio: semana.filter(x => x.cardio).length,
-    semanasMeta, bestSemanas, semanasSeguidas, semanasPerfeitas, missoes};
+    semanasMeta, bestSemanas, semanasSeguidas, semanasPerfeitas, missoes, pesouSemana: pesoSem.has(wkNow)};
   st.badges = BADGES.map(b => { const v = b.val(st); return {...b, v, ok: v >= b.meta}; });
   return st;
 }

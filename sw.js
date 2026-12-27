@@ -1,5 +1,5 @@
-﻿const CACHE = 'treino-v8';
-const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/store.js', './js/data.js', './js/run.js', './js/food.js',
+﻿const CACHE = 'treino-v9';
+const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/store.js', './js/data.js', './js/run.js', './js/food.js', './js/charts.js',
   './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

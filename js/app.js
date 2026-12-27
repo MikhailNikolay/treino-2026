@@ -2,6 +2,7 @@ import {EX, WORKOUTS, TIERS, WARMUP, ALT} from './data.js';
 import * as S from './store.js';
 import * as Run from './run.js';
 import * as Food from './food.js';
+import * as Ch from './charts.js';
 
 // ---------- utilidades ----------
 const $ = s => document.querySelector(s);
@@ -55,6 +56,7 @@ const P = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   food: '<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21V3c-2 1.5-3.2 4-3.2 7.5H17"/>',
   drop: '<path d="M12 3.5c3 4 6 7.2 6 10.6a6 6 0 0 1-12 0C6 10.7 9 7.5 12 3.5z"/>',
+  chart: '<path d="M3.5 20.5h17M6.5 20.5v-7M12 20.5v-14M17.5 20.5v-10"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/>',
   swap: '<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/>',
   flame: '<path d="M12 2.5c.4 3.6 5 5.6 5 11a5 5 0 0 1-10 0c0-2.2 1-3.8 1.8-5.2.5 1.3 1.2 2 2 2.5C10.6 8 10.6 5 12 2.5z" fill="currentColor" stroke="none"/>'
@@ -72,9 +74,10 @@ function ring(v, max, color) {
 }
 
 // ---------- estado da tela ----------
-const TABS = [['inicio', 'Início', 'home'], ['historico', 'Histórico', 'calendar'], ['comida', 'Comida', 'food'], ['plano', 'Plano', 'list'], ['perfil', 'Perfil', 'user']];
+const TABS = [['inicio', 'Início', 'home'], ['historico', 'Progresso', 'chart'], ['comida', 'Comida', 'food'], ['plano', 'Plano', 'list'], ['perfil', 'Perfil', 'user']];
 const ui = {tab: 'inicio', open: false, pickW: null, month: null, edit: null, draft: null, tip: false, sw: 0, lastBeep: -1, cardioEdit: false,
-  run: false, lock: false, watch: null, gpsErr: '', runSave: 0, food: 'hoje', foodEdit: false, pf: {}, pesar: {busca: '', f: null, g: ''}};
+  run: false, lock: false, watch: null, gpsErr: '', runSave: 0, food: 'hoje', foodEdit: false, pf: {}, pesar: {busca: '', f: null, g: ''},
+  hist: 'cal', per: 'p8', gex: null, gmed: 'cintura', bodyDate: null};
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
 S.setOnSaved((ok, quiet) => { if (!ok) toast('Não consegui salvar neste navegador. Faça um backup no Perfil.'); else if (!quiet) scheduleSync(2500); });
@@ -233,7 +236,8 @@ function cardMetas(st) {
   return `<section class="card metas"><div class="eyebrow">Metas da semana</div>
     <div class="rings"><div>${ring(st.semanaForca, s.metaForca, 'var(--lime)')}<span>Treinos de força</span></div>
       <div>${ring(st.semanaCardio, s.metaCardio, 'var(--sky)')}<span>Dias de cárdio</span></div></div>
-    <p class="mut">${st.semanasSeguidas ? `${st.semanasSeguidas} semana${st.semanasSeguidas > 1 ? 's' : ''} seguida${st.semanasSeguidas > 1 ? 's' : ''} batendo a meta de força.` : 'Bata a meta de força para começar uma sequência de semanas.'}</p></section>`;
+    <p class="mut">${st.semanasSeguidas ? `${st.semanasSeguidas} semana${st.semanasSeguidas > 1 ? 's' : ''} seguida${st.semanasSeguidas > 1 ? 's' : ''} batendo a meta de força.` : 'Bata a meta de força para começar uma sequência de semanas.'}</p>
+    <div class="links"><button data-act="ir-medidas">${st.pesouSemana ? 'Pesagem da semana feita' : 'Registrar a pesagem da semana'}</button></div></section>`;
 }
 function cardNivel(st) {
   const n = st.nivel;
@@ -865,7 +869,7 @@ function saveEditor() {
   s.updatedAt = Date.now();
   if (!isNew) s.ed = 1;
   const antes = S.stats();
-  S.db.sessions[s.id] = s; S.saveNow(); ui.edit = null; ui.tab = 'historico'; ui.month = s.date.slice(0, 7);
+  S.db.sessions[s.id] = s; S.saveNow(); ui.edit = null; ui.tab = 'historico'; ui.hist = 'cal'; ui.month = s.date.slice(0, 7);
   const dep = S.stats();
   render(true);
   if (isNew && dep.xp > antes.xp) celebrate(antes, dep, s.id); else toast('Treino salvo.');
@@ -879,7 +883,7 @@ function sessionCard(s, prs) {
       <em>${s.items.filter(it => it.sets.length).map(it => esc(S.exName(it.ex))).join(' · ')}</em></div>
     ${n ? `<i class="pr">${ic('trophy')}${n}</i>` : ic('chev')}</button>`;
 }
-function vHistorico() {
+function vCalendario() {
   const t = S.today(), ym = ui.month || t.slice(0, 7), [y, m] = ym.split('-').map(Number), st = S.stats();
   const first = new Date(y, m - 1, 1), off = (first.getDay() + 6) % 7, nd = new Date(y, m, 0).getDate();
   let cells = '';
@@ -890,8 +894,7 @@ function vHistorico() {
   }
   const doMes = S.sessionsSorted().filter(s => s.date.startsWith(ym)).reverse();
   const cDias = [...st.cardio].filter(d => d.startsWith(ym)).length;
-  return `<header class="top"><div><h1>Histórico</h1><p class="mut">Toque num dia para ver ou registrar.</p></div></header>
-    <div class="hist"><section class="card cal">
+  return `<div class="hist"><section class="card cal">
       <div class="row between"><button class="icon-btn" data-mo="-1" aria-label="Mês anterior">${ic('chevL')}</button><b>${MES[m - 1]} ${y}</b><button class="icon-btn" data-mo="1" aria-label="Próximo mês" ${ym >= t.slice(0, 7) ? 'disabled' : ''}>${ic('chev')}</button></div>
       <div class="cal-h">${['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}</div>
       <div class="cal-g">${cells}</div>
@@ -918,6 +921,102 @@ function sheetSession(id) {
     <div class="det">${s.items.map(it => `<div><b>${esc(S.exName(it.ex))}${prs.find(p => p.ex === it.ex) ? ` <i class="pr">${ic('trophy')}</i>` : ''}</b><span>${it.sets.length ? setsLine(it.sets) : '—'}</span>${it.note ? `<em>${esc(it.note)}</em>` : ''}</div>`).join('')}</div>
     ${s.note ? `<p class="note">${esc(s.note)}</p>` : ''}
     <div class="row"><button class="btn pri" data-act="sess-edit" data-id="${id}">Editar</button><button class="btn ghost" data-act="sheet-close">Fechar</button></div>`);
+}
+
+// ---------- Progresso: gráficos e medidas ----------
+const PERS = [['p8', '8 semanas'], ['p26', '6 meses'], ['p52', '1 ano'], ['tudo', 'Tudo']];
+const COR = {forca: '#c6f432', cardio: '#4cc9ff', comida: '#ff8a00', corpo: '#a78bfa'};
+const vazio = t => `<p class="mut vazio">${t}</p>`;
+const compacto = v => v >= 10000 ? fmt(v / 1000) + ' t' : Math.round(v).toLocaleString('pt-BR') + ' kg';
+// Divide o período em semanas (até 6 meses) ou meses, e soma o que aconteceu em cada parte.
+function baldes(per) {
+  const t = S.today(), seg = S.monday(t), n = {p8: 8, p26: 26, p52: 52}[per];
+  let ini;
+  if (n) ini = S.add(seg, -7 * (n - 1));
+  else {
+    const ds = [...S.sessionsSorted().map(x => x.date), ...Object.keys(S.db.cardio), ...Object.keys(S.db.food), ...Object.keys(S.db.body)].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= t).sort();
+    ini = S.monday(ds[0] || t);
+    if (S.diff(ini, seg) < 49) ini = S.add(seg, -49);
+  }
+  const semanas = S.diff(ini, seg) / 7 + 1, lista = [], novo = o => ({...o, forca: new Set(), vol: 0, km: 0, prot: 0});
+  if (semanas <= 26) {
+    for (let i = 0; i < semanas; i++) { const k = S.add(ini, i * 7), d = S.pd(k); lista.push(novo({k, fim: S.add(k, 6), l: d.getDate() + '/' + (d.getMonth() + 1), nome: 'Semana de ' + br(k)})); }
+  } else {
+    const a = S.pd(ini), b = S.pd(t);
+    for (let c = new Date(a.getFullYear(), a.getMonth(), 1); c <= b; c = new Date(c.getFullYear(), c.getMonth() + 1, 1)) {
+      lista.push(novo({k: S.iso(c), fim: S.iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), l: MES3[c.getMonth()], nome: MES[c.getMonth()] + ' de ' + c.getFullYear()}));
+    }
+  }
+  const achar = d => lista.find(x => d >= x.k && d <= x.fim);
+  for (const s of S.sessionsSorted()) { const b = achar(s.date); if (b) { b.forca.add(s.date); b.vol += S.sessionVolume(s); } }
+  for (const [d, c] of Object.entries(S.db.cardio)) { const b = S.cardioDone(c) && achar(d); if (b) b.km += c.km || 0; }
+  for (const [d, f] of Object.entries(S.db.food)) { const b = f && !f.deleted && f.pm > 0 && f.p >= f.pm && achar(d); if (b) b.prot++; }
+  return {lista, semanal: semanas <= 26, ini: lista[0].k};
+}
+function vGraficos() {
+  Ch.reset();
+  const B = baldes(ui.per), L = B.lista, st = S.stats(), s = S.db.settings, de = B.semanal ? 'por semana' : 'por mês', col = [B.semanal ? 'Semana' : 'Mês', 'Valor'];
+  const tot = L.reduce((a, b) => ({tre: a.tre + b.forca.size, vol: a.vol + b.vol, km: a.km + b.km}), {tre: 0, vol: 0, km: 0});
+  const freq = {};
+  for (const x of S.sessionsSorted()) for (const it of x.items) if (it.sets.length) freq[it.ex] = (freq[it.ex] || 0) + 1;
+  const exs = Object.keys(freq).sort((a, b) => freq[b] - freq[a] || S.exName(a).localeCompare(S.exName(b)));
+  const ex = exs.includes(ui.gex) ? ui.gex : exs[0], E = ex ? EX[ex] : null, carga = !E || E.load === 'barra' || E.load === 'halter';
+  const sEx = ex ? S.exSerie(ex).filter(p => p.d >= B.ini).map(p => ({d: p.d, v: p.v, t: brLong(p.d) + ' · ' + setTxt(p.set)})) : [];
+  const corpo = S.bodyList().filter(([d]) => d >= B.ini), sPeso = corpo.filter(([, b]) => b.peso > 0).map(([d, b]) => ({d, v: b.peso, t: brLong(d)}));
+  const med = S.MEDIDAS.slice(1), mk = med.find(m => m[0] === ui.gmed) || med[0], sMed = corpo.filter(([, b]) => b[mk[0]] > 0).map(([d, b]) => ({d, v: b[mk[0]], t: brLong(d)}));
+  const runs = [];
+  for (const [d, c] of Object.entries(S.db.cardio)) if (d >= B.ini && S.cardioDone(c)) for (const u of c.runs || []) if (u.m >= 300 && u.s > 0) runs.push({d, v: u.s / (u.m / 1000) / 60, t: brLong(d) + ' · ' + fmt2(u.m / 1000) + ' km'});
+  runs.sort((a, b) => a.d < b.d ? -1 : 1);
+  const g = (tit, sub, html) => `<section class="card gcard"><div class="eyebrow">${tit}</div>${sub ? `<p class="mut sm">${sub}</p>` : ''}${html}</section>`;
+  const dado = k => L.map(b => ({l: b.l, v: k === 'forca' ? b.forca.size : b[k], t: b.nome})), emT = L.some(b => b.vol >= 10000);
+  return `<div class="seg pers">${PERS.map(([k, n]) => `<button class="${ui.per === k ? 'on' : ''}" data-per="${k}">${n}</button>`).join('')}</div>
+    <div class="stats3 wrap tiles"><div><b>${tot.tre}</b><span>treinos</span></div><div><b>${compacto(tot.vol)}</b><span>levantados</span></div><div><b>${fmt(tot.km)}</b><span>km de cárdio</span></div><div><b>${st.prs.filter(p => p.date >= B.ini).length}</b><span>recordes</span></div></div>
+    <div class="graficos">
+    ${g('Treinos de força ' + de, '', tot.tre ? Ch.bars({data: dado('forca'), cor: COR.forca, inteiro: 1, un: 'treinos', col, ref: B.semanal ? {v: s.metaForca, l: 'meta ' + s.metaForca} : null, rotulo: 'Treinos de força ' + de}) : vazio('Seus treinos aparecem aqui depois do primeiro.'))}
+    ${g('Evolução por exercício', E ? (carga ? 'Força estimada: quanto você levantaria uma única vez, calculado pelo peso e pelas repetições da melhor série do treino.' : E.load === 'tempo' ? 'Segundos da melhor série de cada treino.' : 'Repetições da melhor série de cada treino.') : '',
+      ex ? `<select id="g-ex">${exs.map(id => `<option value="${id}" ${id === ex ? 'selected' : ''}>${esc(S.exName(id))}</option>`).join('')}</select>${sEx.length ? Ch.line({data: sEx, cor: COR.forca, un: carga ? 'kg' : E.load === 'tempo' ? 's' : 'rep', col: ['Treino', carga ? 'Força estimada' : 'Melhor série'], rotulo: 'Evolução em ' + S.exName(ex)}) : vazio('Sem treinos deste exercício neste período.')}` : vazio('Aparece depois do primeiro treino.'))}
+    ${g('Carga levantada ' + de, 'Soma de peso × repetições de todas as séries' + (emT ? ', em toneladas.' : ', em kg.'), tot.vol ? Ch.bars({data: emT ? dado('vol').map(x => ({...x, v: x.v / 1000})) : dado('vol'), cor: COR.forca, fmt: emT ? undefined : v => Math.round(v).toLocaleString('pt-BR'), un: emT ? 't' : 'kg', col, rotulo: 'Carga levantada ' + de}) : vazio('Aparece quando houver treinos com peso.'))}
+    ${g('Cárdio ' + de, 'Quilômetros somados.', tot.km ? Ch.bars({data: dado('km'), cor: COR.cardio, un: 'km', col, ref: B.semanal ? {v: Math.round(s.cardioKm * s.metaCardio * 10) / 10, l: 'meta ' + fmt(s.cardioKm * s.metaCardio) + ' km'} : null, rotulo: 'Quilômetros de cárdio ' + de}) : vazio('Aparece quando você registrar os quilômetros do cárdio.'))}
+    ${g('Ritmo das corridas com GPS', 'Minutos por quilômetro. Quanto menor, mais rápido.', runs.length ? Ch.line({data: runs, cor: COR.cardio, fmt: v => ritmo(v * 60), un: 'por km', col: ['Corrida', 'Ritmo'], rotulo: 'Ritmo das corridas'}) : vazio('Aparece depois da primeira corrida com GPS.'))}
+    ${g('Peso', 'Olhe a tendência de várias semanas, não um dia isolado.', sPeso.length ? Ch.line({data: sPeso, cor: COR.corpo, un: 'kg', col: ['Data', 'Peso'], rotulo: 'Peso ao longo do tempo'}) : vazio('Registre seu peso em Medidas para ver o gráfico.'))}
+    ${g('Medidas do corpo', '', `<div class="chips">${med.map(([k, n]) => `<button class="${k === mk[0] ? 'on' : ''}" data-gmed="${k}">${n}</button>`).join('')}</div>${sMed.length ? Ch.line({data: sMed, cor: COR.corpo, un: 'cm', col: ['Data', mk[1]], rotulo: mk[1] + ' ao longo do tempo'}) : vazio('Sem registros de ' + mk[1].toLowerCase() + ' neste período.')}`)}
+    ${g('Proteína: dias com a meta batida ' + de, '', L.some(b => b.prot) ? Ch.bars({data: dado('prot'), cor: COR.comida, inteiro: 1, un: 'dias', col, rotulo: 'Dias com a meta de proteína batida ' + de}) : vazio('Aparece quando você bater a meta de proteína em algum dia.'))}
+    </div>`;
+}
+function vMedidas() {
+  const date = ui.bodyDate || S.today(), cur = S.db.body[date], b = cur && !cur.deleted ? cur : {}, lista = S.bodyList();
+  const linhas = S.MEDIDAS.map(([k, n, u]) => {
+    const com = lista.filter(([, r]) => r[k] > 0);
+    if (!com.length) return '';
+    const [d1, r1] = com[com.length - 1], [d0, r0] = com[0], dl = r1[k] - r0[k];
+    return `<div><b>${n}</b><span>${fmt(r1[k])} ${u}</span><em>${br(d1)}${com.length > 1 ? ` · ${dl > 0 ? '+' : ''}${fmt(dl)} ${u} desde ${br(d0)}` : ''}</em></div>`;
+  }).join('');
+  const ult = k => { for (let i = lista.length - 1; i >= 0; i--) if (lista[i][1][k] > 0) return lista[i][1][k]; return 0; };
+  const om = ult('ombros'), ci = ult('cintura');
+  return `<div class="medidas">
+    <section class="card"><div class="eyebrow">Registrar medidas</div>
+      <label>Data<input type="date" id="bd-date" value="${date}" max="${S.today()}"></label>
+      <div class="grid3">${S.MEDIDAS.map(([k, n, u]) => `<label>${n} (${u})<input inputmode="decimal" data-bd="${k}" value="${b[k] ? fmt(b[k]) : ''}"></label>`).join('')}</div>
+      <button class="btn pri big" data-act="bd-save" style="margin-top:16px">Salvar medidas</button>
+      <p class="mut sm" style="margin-top:10px">Preencha só o que mediu. O peso entra uma vez por semana; as outras medidas, a cada 2 a 4 semanas.</p></section>
+    <section class="card"><div class="eyebrow">Como está</div>
+      ${linhas ? `<div class="det">${linhas}${om && ci ? `<div><b>Ombros ÷ cintura</b><span>${(om / ci).toFixed(2).replace('.', ',')}</span><em>Quanto maior, mais o tronco fica em V. É o número que mais muda com o treino de ombros e costas.</em></div>` : ''}</div>` : vazio('Suas medidas mais recentes e quanto mudaram aparecem aqui.')}</section>
+    <section class="card"><div class="eyebrow">Como medir sempre igual</div><ul class="rules">
+      <li><b>Peso:</b> de manhã, depois do banheiro e antes de comer. Sempre no mesmo dia da semana.</li>
+      <li><b>Cintura:</b> fita na altura do umbigo, barriga solta, sem encolher.</li>
+      <li><b>Peito:</b> fita na linha dos mamilos, braços soltos, depois de soltar o ar.</li>
+      <li><b>Ombros:</b> fita em volta dos dois ombros, no ponto mais largo. Se puder, peça ajuda.</li>
+      <li><b>Braço:</b> dobrado e contraído, no ponto mais grosso. Sempre o mesmo braço.</li>
+      <li><b>Coxa:</b> em pé, no meio da coxa, perna relaxada. Sempre a mesma perna.</li>
+      <li><b>Fotos:</b> uma vez por mês, no mesmo lugar, com a mesma luz e a mesma pose. Elas ficam só no seu celular; o site não guarda fotos.</li></ul></section>
+    <section class="card"><div class="eyebrow">Registros</div>
+      ${lista.slice().reverse().map(([d, r]) => `<div class="bdrow"><button data-bdsel="${d}"><b>${brLong(d)}</b><span>${S.MEDIDAS.filter(([k]) => r[k] > 0).map(([k, n, u]) => n + ' ' + fmt(r[k]) + ' ' + u).join(' · ')}</span></button><button class="icon-btn sm" data-bddel="${d}" aria-label="Apagar registro">${ic('trash')}</button></div>`).join('') || vazio('Nenhuma medida registrada ainda.')}</section></div>`;
+}
+function vHistorico() {
+  const tabs = [['cal', 'Calendário'], ['graf', 'Gráficos'], ['med', 'Medidas']];
+  return `<header class="top"><div><h1>Progresso</h1><p class="mut">Calendário, gráficos de evolução e medidas do corpo.</p></div></header>
+    <div class="seg ftabs">${tabs.map(([k, n]) => `<button class="${ui.hist === k ? 'on' : ''}" data-htab="${k}">${n}</button>`).join('')}</div>
+    ${{cal: vCalendario, graf: vGraficos, med: vMedidas}[ui.hist]()}`;
 }
 
 // ---------- Plano ----------
@@ -1023,6 +1122,8 @@ document.addEventListener('change', e => {
   }
   if (t.dataset.setn) { const v = S.num(t.value); if (v > 0) S.setS(t.dataset.setn, v); }
   if (t.dataset.cr) return comer(f => { f.cr = t.checked ? 1 : 0; });
+  if (t.id === 'g-ex') { ui.gex = t.value; return render(); }
+  if (t.id === 'bd-date' && t.value) { ui.bodyDate = t.value > S.today() ? S.today() : t.value; return render(); }
   if (t.dataset.setb) {
     const k = t.dataset.setb;
     S.db.settings[k] = t.checked; S.save();
@@ -1057,6 +1158,11 @@ document.addEventListener('click', e => {
   if ((b = q('[data-tab]'))) { ui.tab = b.dataset.tab; ui.edit = null; ui.open = false; ui.run = false; closeSheet(); return render(true); }
   if ((b = q('[data-tier]'))) { S.db.settings.tier = +b.dataset.tier; S.save(); return render(); }
   if ((b = q('[data-ftab]'))) { ui.food = b.dataset.ftab; ui.foodEdit = false; return render(true); }
+  if ((b = q('[data-htab]'))) { ui.hist = b.dataset.htab; ui.bodyDate = null; return render(true); }
+  if ((b = q('[data-per]'))) { ui.per = b.dataset.per; return render(); }
+  if ((b = q('[data-gmed]'))) { ui.gmed = b.dataset.gmed; return render(); }
+  if ((b = q('[data-bdsel]'))) { ui.bodyDate = b.dataset.bdsel; return render(true); }
+  if ((b = q('[data-bddel]'))) { if (confirm('Apagar as medidas deste dia?')) { S.setBody(b.dataset.bddel, {}); render(); toast('Registro apagado.'); } return; }
   if ((b = q('[data-pf]'))) { ui.pf[b.dataset.pf] = b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return; }
   if ((b = q('[data-meal]'))) return comer(f => { f.r = f.r || {}; if (f.r[b.dataset.meal]) delete f.r[b.dataset.meal]; else f.r[b.dataset.meal] = 1; });
   if ((b = q('[data-ex]'))) return comer(f => { f.ex = Math.max(0, (f.ex || 0) + +b.dataset.ex); });
@@ -1177,6 +1283,23 @@ document.addEventListener('click', e => {
       runClear(); closeSheet(); ui.tab = 'inicio';
       return putCardio(date, c);
     }
+    case 'ir-medidas': ui.tab = 'historico'; ui.hist = 'med'; ui.bodyDate = null; return render(true);
+    case 'bd-save': {
+      const date = $('#bd-date').value || S.today(), vals = {};
+      let erro = '';
+      document.querySelectorAll('[data-bd]').forEach(i => {
+        if (i.value.trim() === '') return;
+        const v = S.num(i.value), k = i.dataset.bd;
+        if (!(v > 0) || (k === 'peso' ? v < 30 || v > 250 : v < 10 || v > 250)) erro = S.MEDIDAS.find(m => m[0] === k)[1]; else vals[k] = v;
+      });
+      if (erro) return toast('Confira o valor de ' + erro.toLowerCase() + '.');
+      if (!Object.keys(vals).length) return toast('Preencha pelo menos uma medida.');
+      const antes = S.stats().xp;
+      S.setBody(date > S.today() ? S.today() : date, vals);
+      const ganho = S.stats().xp - antes;
+      ui.bodyDate = null; render(true);
+      return toast(ganho > 0 ? `Medidas salvas · +${ganho} XP` : 'Medidas salvas.');
+    }
     case 'pesar': ui.pesar = {busca: '', f: null, g: ''}; return sheetPesar();
     case 'pesar-voltar': ui.pesar.f = null; return sheetPesar();
     case 'pesar-add': {
@@ -1218,6 +1341,7 @@ document.addEventListener('pointerdown', e => {
 });
 document.addEventListener('pointerup', lockCancel);
 document.addEventListener('pointercancel', lockCancel);
+Ch.ligar();
 doSync();
 setInterval(() => { if (document.visibilityState === 'visible') doSync(); }, 120000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(600); });

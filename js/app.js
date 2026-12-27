@@ -1,6 +1,7 @@
 import {EX, WORKOUTS, TIERS, WARMUP, ALT} from './data.js';
 import * as S from './store.js';
 import * as Run from './run.js';
+import * as Food from './food.js';
 
 // ---------- utilidades ----------
 const $ = s => document.querySelector(s);
@@ -52,6 +53,8 @@ const P = {
   som: '<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
   mudo: '<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
+  food: '<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21V3c-2 1.5-3.2 4-3.2 7.5H17"/>',
+  drop: '<path d="M12 3.5c3 4 6 7.2 6 10.6a6 6 0 0 1-12 0C6 10.7 9 7.5 12 3.5z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/>',
   swap: '<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/>',
   flame: '<path d="M12 2.5c.4 3.6 5 5.6 5 11a5 5 0 0 1-10 0c0-2.2 1-3.8 1.8-5.2.5 1.3 1.2 2 2 2.5C10.6 8 10.6 5 12 2.5z" fill="currentColor" stroke="none"/>'
@@ -69,9 +72,9 @@ function ring(v, max, color) {
 }
 
 // ---------- estado da tela ----------
-const TABS = [['inicio', 'Início', 'home'], ['historico', 'Histórico', 'calendar'], ['plano', 'Plano', 'list'], ['perfil', 'Perfil', 'user']];
+const TABS = [['inicio', 'Início', 'home'], ['historico', 'Histórico', 'calendar'], ['comida', 'Comida', 'food'], ['plano', 'Plano', 'list'], ['perfil', 'Perfil', 'user']];
 const ui = {tab: 'inicio', open: false, pickW: null, month: null, edit: null, draft: null, tip: false, sw: 0, lastBeep: -1, cardioEdit: false,
-  run: false, lock: false, watch: null, gpsErr: '', runSave: 0};
+  run: false, lock: false, watch: null, gpsErr: '', runSave: 0, food: 'hoje', foodEdit: false, pf: {}};
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
 S.setOnSaved((ok, quiet) => { if (!ok) toast('Não consegui salvar neste navegador. Faça um backup no Perfil.'); else if (!quiet) scheduleSync(2500); });
@@ -269,7 +272,7 @@ function vInicio() {
         <div><div class="streak-n">${st.streak}</div><div class="streak-l">dia${st.streak === 1 ? '' : 's'} ativo${st.streak === 1 ? '' : 's'} em sequência</div></div></div>
         <p class="hero-msg ${st.streak && st.gap === 2 ? 'alert' : ''}">${streakMsg(st)}</p>${weekStrip(st)}
         ${st.best > st.streak ? `<p class="mut sm">Recorde: ${st.best} dias</p>` : ''}</section>
-      ${cardNext()}${cardCardio()}${cardMetas(st)}${cardMissoes(st)}${cardNivel(st)}${cardBadges(st)}
+      ${cardNext()}${cardCardio()}${cardComida()}${cardMetas(st)}${cardMissoes(st)}${cardNivel(st)}${cardBadges(st)}
     </div>`;
 }
 
@@ -527,6 +530,128 @@ function celebrate(antes, dep, sid) {
     </div>
     <button class="btn pri big full" data-act="sheet-close">Continuar</button></div>`, 'center');
   confetti(); beep(660, 120); setTimeout(() => beep(880, 120), 130); setTimeout(() => beep(1175, 260), 260);
+}
+
+// ---------- Alimentação ----------
+const metasHoje = () => Food.metas(S.perfil());
+const foodDia = date => { const f = S.db.food[date]; return (f && f.d) || Food.diaDaData(S.pd(date)); };
+const protDe = (f, pl) => Math.round(pl.refs.reduce((a, r) => a + (f.r && f.r[r.slot] ? r.p : 0), 0) + (f.ex || 0) * 25);
+function comer(fn) {
+  const m = metasHoje(), date = S.today();
+  if (!m) return;
+  const f = S.db.food[date] || (S.db.food[date] = {r: {}, ex: 0, a: 0}), antes = f.p || 0;
+  fn(f);
+  f.p = protDe(f, Food.plano(foodDia(date), m.kcal)); f.pm = m.prot; f.am = Math.round(m.aguaL * 2); f.updatedAt = Date.now();
+  S.saveNow(); render();
+  if (antes < f.pm && f.p >= f.pm) { confetti(); beep(880, 120); setTimeout(() => beep(1175, 260), 140); toast('Meta de proteína batida! +20 XP'); }
+}
+function refDe(id) {
+  const m = metasHoje();
+  for (const d of Object.keys(Food.DIAS)) { const r = Food.plano(d, m ? m.kcal : 0).refs.find(x => x.id === id); if (r) return r; }
+  return null;
+}
+function barraProt(p, alvo) {
+  return `<div class="prot"><div class="row between"><b>Proteína</b><span><b class="${p >= alvo ? 'okc' : ''}">${p}</b> de ${alvo} g</span></div><div class="bar"><i style="width:${Math.min(100, p / alvo * 100).toFixed(0)}%"></i></div></div>`;
+}
+function cardComida() {
+  const m = metasHoje();
+  if (!m) return `<section class="card"><div class="eyebrow">Alimentação</div><p class="mut">Calcule quanto comer por dia e veja o cardápio com modo de preparo.</p><button class="btn big" data-tab="comida" style="margin-top:12px">${ic('food')} Configurar alimentação</button></section>`;
+  const f = S.db.food[S.today()] || {};
+  return `<section class="card"><div class="row between"><div class="eyebrow">Alimentação de hoje</div><button class="mini" data-tab="comida">Abrir ${ic('chev')}</button></div>
+    ${barraProt(f.p || 0, m.prot)}
+    <p class="mut sm">Água: ${fmt((f.a || 0) / 2)} de ${fmt(m.aguaL)} L · Creatina: ${f.cr ? 'feita' : 'pendente'}</p></section>`;
+}
+function formPerfil() {
+  const s = S.db.settings, peso = S.pesoAtual();
+  ui.pf = {sexo: s.sexo || 'm', objetivo: s.objetivo || 'manter'};
+  const seg = (key, ops) => `<div class="seg">${ops.map(([v, n]) => `<button class="${ui.pf[key] === v ? 'on' : ''}" data-pf="${key}" data-v="${v}">${n}</button>`).join('')}</div>`;
+  return `<div class="comida"><section class="card"><div class="eyebrow">Seus dados</div><p class="mut">Servem para calcular quanto comer. Ficam só nos seus aparelhos e na sua sincronização.</p>
+    <div class="grid3"><label>Peso (kg)<input id="pf-peso" inputmode="decimal" value="${peso ? fmt(peso) : ''}" placeholder="70"></label><label>Altura (cm)<input id="pf-altura" inputmode="numeric" value="${s.altura || ''}" placeholder="175"></label><label>Ano em que nasceu<input id="pf-nasc" inputmode="numeric" value="${s.nasc || ''}" placeholder="2000"></label></div>
+    <div class="lbl">Sexo (muda a conta de calorias)</div>${seg('sexo', [['m', 'Masculino'], ['f', 'Feminino']])}
+    <div class="lbl">Objetivo</div>${seg('objetivo', [['manter', 'Ganhar músculo'], ['ganhar', 'Ganhar peso'], ['perder', 'Perder gordura']])}
+    <button class="btn pri big" data-act="pf-save" style="margin-top:16px">Calcular minhas metas</button>
+    ${metasHoje() ? '<div class="links"><button data-act="pf-cancel">Cancelar</button></div>' : ''}</section></div>`;
+}
+function vComidaHoje() {
+  const m = metasHoje();
+  if (!m || ui.foodEdit) return formPerfil();
+  const date = S.today(), f = S.db.food[date] || {r: {}, ex: 0, a: 0}, pl = Food.plano(foodDia(date), m.kcal), p = protDe(f, pl), am = Math.round(m.aguaL * 2);
+  const obj = {manter: 'Comer o que gasta, com proteína alta: ganha músculo sem engordar.', ganhar: 'Um pouco acima do que gasta, para ganhar peso devagar.', perder: 'Um pouco abaixo do que gasta, com proteína alta para não perder músculo.'}[S.db.settings.objetivo || 'manter'];
+  return `<div class="comida">
+    <section class="card"><div class="eyebrow">Sua meta por dia</div>
+      <div class="stats3"><div><b>${m.kcal.toLocaleString('pt-BR')}</b><span>calorias</span></div><div><b>${m.prot} g</b><span>proteína</span></div><div><b>${fmt(m.aguaL)} L</b><span>água</span></div></div>
+      <p class="mut sm" style="margin-top:10px">${obj} O resto vem de cerca de ${m.carb} g de carboidrato e ${m.gord} g de gordura.</p>
+      <div class="links"><button data-act="pf-edit">Mudar peso ou dados</button></div></section>
+    <section class="card"><div class="eyebrow">Hoje</div>
+      ${barraProt(p, m.prot)}
+      <div class="extra"><span class="mut sm">Comeu proteína fora do cardápio? Cada toque soma 25 g (um bife, 4 ovos, uma dose de whey).</span><div class="pm"><button data-ex="-1" aria-label="Menos">${ic('minus')}</button><b>${f.ex || 0}</b><button data-ex="1" aria-label="Mais">${ic('plus')}</button></div></div>
+      <div class="lbl">Água: cada gota é meio litro</div>
+      <div class="drops">${Array.from({length: am}, (_, i) => `<button class="${i < (f.a || 0) ? 'on' : ''}" data-agua="${i + 1}" aria-label="${(i + 1) * 500} ml">${ic('drop')}</button>`).join('')}</div>
+      <label class="switch"><input type="checkbox" data-cr="1" ${f.cr ? 'checked' : ''}><span>Creatina de hoje (5 g)</span></label></section>
+    <section class="card"><div class="row between"><div><div class="eyebrow">Cardápio de hoje</div><h2>${pl.nome}</h2></div><button class="btn" data-act="food-dia">Trocar</button></div>
+      <p class="mut" style="margin:6px 0 4px">Toque no círculo quando comer. Toque no nome para ver o modo de preparo.</p>
+      ${pl.refs.map(r => { const ok = f.r && f.r[r.slot]; return `<div class="meal ${ok ? 'ok' : ''}"><button class="meal-ck" data-meal="${r.slot}" aria-label="Marcar como comido">${ok ? ic('check') : ''}</button><button class="meal-tx" data-rec="${r.id}"><span>${Food.SLOTS[r.slot]}</span><b>${esc(r.n)}</b><em>${r.kcal} kcal · ${r.p} g de proteína · ${r.t} min</em></button></div>`; }).join('')}
+      <p class="mut sm" style="margin-top:12px">Total do dia: ${pl.kcal.toLocaleString('pt-BR')} kcal e ${pl.p} g de proteína. As quantidades de arroz, macarrão e aveia já estão ajustadas para a sua meta.</p></section>
+    <p class="mut sm aviso">Valores aproximados. Isso é um guia geral e não substitui nutricionista, principalmente se você tiver algum problema de saúde.</p></div>`;
+}
+function vComidaSemana() {
+  const m = metasHoje(), hoje = (new Date().getDay() + 6) % 7, nomes = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+  return `<div class="comida"><section class="card"><div class="eyebrow">Como cozinhar só duas vezes por semana</div><ul class="rules">
+      <li><b>Domingo:</b> faça arroz, feijão, frango desfiado e carne moída. Separe em potes e congele as porções que só vai comer de quinta em diante.</li>
+      <li><b>Quarta:</b> faça a lentilha e mais arroz. Na noite anterior, passe do congelador para a geladeira o que vai usar.</li>
+      <li><b>No dia:</b> só o que é rápido, como ovos, mingau, vitamina e macarrão.</li>
+      <li><b>Uma refeição livre por semana</b> não atrapalha. Coma o que quiser e volte ao plano na seguinte.</li></ul></section>
+    ${Food.SEMANA.map((d, i) => { const pl = Food.plano(d, m ? m.kcal : 0); return `<section class="card ${i === hoje ? 'hojec' : ''}"><div class="row between"><div><div class="eyebrow">${nomes[i]}${i === hoje ? ' · hoje' : ''}</div><h2>${pl.nome}</h2></div><span class="mut sm">${pl.kcal.toLocaleString('pt-BR')} kcal · ${pl.p} g</span></div>
+      ${pl.refs.map(r => `<button class="wkmeal" data-rec="${r.id}"><span>${Food.SLOTS[r.slot]}</span><b>${esc(r.n)}</b></button>`).join('')}</section>`; }).join('')}</div>`;
+}
+function vComidaReceitas() {
+  return `<div class="comida"><section class="card"><div class="eyebrow">Preparos da semana</div><p class="mut">Faça uma vez e use em várias refeições.</p>
+      ${Object.entries(Food.BASES).map(([id, b]) => `<button class="wkmeal" data-base="${id}"><span>${b.t} min · rende ${esc(b.rende.replace(/^cerca de /, ''))}</span><b>${esc(b.n)}</b></button>`).join('')}</section>
+    <section class="card"><div class="eyebrow">Refeições</div>
+      ${Object.entries(Food.MEALS).map(([id, M]) => { const r = refDe(id); return `<button class="wkmeal" data-rec="${id}"><span>${M.t} min${r ? ` · ${r.kcal} kcal · ${r.p} g de proteína` : ''}</span><b>${esc(M.n)}</b></button>`; }).join('')}</section></div>`;
+}
+function vComidaCompras() {
+  const m = metasHoje(), lista = Food.compras(m ? m.kcal : 0), ok = S.db.settings.compras || {};
+  let cat = '', h = '';
+  for (const c of lista) {
+    if (c.cat !== cat) { cat = c.cat; h += `<div class="lbl">${cat}</div>`; }
+    h += `<button class="buy ${ok[c.id] ? 'ok' : ''}" data-buy="${c.id}"><i>${ok[c.id] ? ic('check') : ''}</i><b>${esc(c.n)}</b><span>${c.txt}</span></button>`;
+  }
+  return `<div class="comida"><section class="card"><div class="eyebrow">Compras da semana</div>
+      <p class="mut">Quantidade para os 7 dias do cardápio${m ? ', já na sua meta' : ''}. Arredondei para cima. Toque para marcar o que já pegou.</p>
+      ${h}<div class="links"><button data-act="buy-clear">Desmarcar tudo</button></div></section>
+    <section class="card"><div class="eyebrow">Temperos e básicos</div><p class="mut">Confira se tem em casa: ${Food.BASICOS.join(', ').toLowerCase()}.</p>
+      <p class="mut sm" style="margin-top:8px">Para gastar menos: frango e ovos costumam ser a proteína mais barata; compre arroz e feijão em pacote grande; banana, cenoura e repolho duram e custam pouco. Os preços mudam por cidade, então não coloquei valores.</p></section></div>`;
+}
+function vComidaDicas() {
+  return `<div class="comida dicas">${Food.DICAS.map(d => `<details class="card dica"><summary><span><b>${esc(d.n)}</b><em>${esc(d.regra)}</em></span>${ic('chev')}</summary>
+      <div class="lbl">O que fazer</div><ul class="lista sim">${d.faz.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div class="lbl">Vá com calma</div><ul class="lista nao">${d.evita.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      ${d.obs ? `<p class="note">${esc(d.obs)}</p>` : ''}</details>`).join('')}</div>`;
+}
+function vComida() {
+  const tabs = [['hoje', 'Hoje'], ['semana', 'Semana'], ['receitas', 'Receitas'], ['compras', 'Compras'], ['dicas', 'Dicas']];
+  return `<header class="top"><div><h1>Comida</h1><p class="mut">Metas, cardápio barato, receitas, compras e dicas.</p></div></header>
+    <div class="seg ftabs">${tabs.map(([k, n]) => `<button class="${ui.food === k ? 'on' : ''}" data-ftab="${k}">${n}</button>`).join('')}</div>
+    ${{hoje: vComidaHoje, semana: vComidaSemana, receitas: vComidaReceitas, compras: vComidaCompras, dicas: vComidaDicas}[ui.food]()}`;
+}
+const passos = l => `<ol class="passos">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
+function sheetMeal(id) {
+  const M = Food.MEALS[id], r = refDe(id);
+  openSheet(`<h3>${esc(M.n)}</h3><p class="mut">${M.t} min${r ? ` · ${r.kcal} kcal · ${r.p} g de proteína` : ''}</p>
+    <div class="lbl">Ingredientes (1 porção)</div><ul class="ing">${(r ? r.itens.map(i => i.txt) : M.itens.map(([f, q]) => Food.qtd(f, q))).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    ${M.base ? `<div class="lbl">Usa o que você já deixou pronto</div><div class="pick">${M.base.map(b => `<button data-base="${b}"><span><b>${esc(Food.BASES[b].n)}</b><em>ver como fazer</em></span>${ic('chev')}</button>`).join('')}</div>` : ''}
+    <div class="lbl">Modo de preparo</div>${passos(M.prep)}
+    ${M.obs ? `<p class="note">${esc(M.obs)}</p>` : ''}
+    <button class="btn full ghost" data-act="sheet-close">Fechar</button>`);
+}
+function sheetBase(id) {
+  const B = Food.BASES[id];
+  openSheet(`<h3>${esc(B.n)}</h3><p class="mut">${B.t} min · rende ${esc(B.rende)}</p>
+    <div class="lbl">Ingredientes</div><ul class="ing">${B.ing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <div class="lbl">Modo de preparo</div>${passos(B.prep)}
+    <p class="note">${esc(B.guarda)}</p>
+    <button class="btn full ghost" data-act="sheet-close">Fechar</button>`);
 }
 
 // ---------- Modo corrida (GPS) ----------
@@ -814,7 +939,7 @@ function vPerfil() {
 }
 
 // ---------- montar a tela ----------
-const VIEWS = {inicio: vInicio, historico: vHistorico, plano: vPlano, perfil: vPerfil};
+const VIEWS = {inicio: vInicio, historico: vHistorico, comida: vComida, plano: vPlano, perfil: vPerfil};
 function render(top) {
   const a = A(), corr = !!(ui.run && S.db.run), wk = !corr && !!(a && ui.open);
   document.body.classList.toggle('in-workout', wk || corr);
@@ -857,6 +982,7 @@ document.addEventListener('change', e => {
     S.saveNow(); closeSheet(); render(true);
   }
   if (t.dataset.setn) { const v = S.num(t.value); if (v > 0) S.setS(t.dataset.setn, v); }
+  if (t.dataset.cr) return comer(f => { f.cr = t.checked ? 1 : 0; });
   if (t.dataset.setb) {
     const k = t.dataset.setb;
     S.db.settings[k] = t.checked; S.save();
@@ -889,6 +1015,14 @@ document.addEventListener('click', e => {
   if (e.target.id === 'sheet-bg') return closeSheet();
   if ((b = q('[data-tab]'))) { ui.tab = b.dataset.tab; ui.edit = null; ui.open = false; ui.run = false; closeSheet(); return render(true); }
   if ((b = q('[data-tier]'))) { S.db.settings.tier = +b.dataset.tier; S.save(); return render(); }
+  if ((b = q('[data-ftab]'))) { ui.food = b.dataset.ftab; ui.foodEdit = false; return render(true); }
+  if ((b = q('[data-pf]'))) { ui.pf[b.dataset.pf] = b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return; }
+  if ((b = q('[data-meal]'))) return comer(f => { f.r = f.r || {}; if (f.r[b.dataset.meal]) delete f.r[b.dataset.meal]; else f.r[b.dataset.meal] = 1; });
+  if ((b = q('[data-ex]'))) return comer(f => { f.ex = Math.max(0, (f.ex || 0) + +b.dataset.ex); });
+  if ((b = q('[data-agua]'))) return comer(f => { const n = +b.dataset.agua; f.a = f.a === n ? n - 1 : n; });
+  if ((b = q('[data-rec]'))) return sheetMeal(b.dataset.rec);
+  if ((b = q('[data-base]'))) return sheetBase(b.dataset.base);
+  if ((b = q('[data-buy]'))) { const c = S.db.settings.compras || (S.db.settings.compras = {}); if (c[b.dataset.buy]) delete c[b.dataset.buy]; else c[b.dataset.buy] = 1; S.save(); return render(); }
   if ((b = q('[data-step]')) && a) {
     const d = getDraft(a), k = b.dataset.step, v = Math.max(0, (S.num(d[k]) || 0) + +b.dataset.d);
     d[k] = v; $('#in-' + k).value = fmt(v); syncQuick(); return;
@@ -1000,6 +1134,19 @@ document.addEventListener('click', e => {
       runClear(); closeSheet(); ui.tab = 'inicio';
       return putCardio(date, c);
     }
+    case 'pf-edit': ui.foodEdit = true; return render(true);
+    case 'pf-cancel': ui.foodEdit = false; return render(true);
+    case 'pf-save': {
+      const peso = S.num($('#pf-peso').value), alt = Math.round(S.num($('#pf-altura').value)), nasc = Math.round(S.num($('#pf-nasc').value)), ano = new Date().getFullYear();
+      if (!(peso >= 30 && peso <= 250)) return toast('Confira o peso, em kg.');
+      if (!(alt >= 120 && alt <= 230)) return toast('Confira a altura, em centímetros (ex.: 175).');
+      if (!(nasc >= 1930 && nasc <= ano - 12)) return toast('Confira o ano em que você nasceu (ex.: 2000).');
+      S.setS('altura', alt); S.setS('nasc', nasc); S.setS('sexo', ui.pf.sexo || 'm'); S.setS('objetivo', ui.pf.objetivo || 'manter');
+      if (Math.abs(peso - S.pesoAtual()) > 0.001) S.setPeso(peso);
+      ui.foodEdit = false; S.saveNow(); toast('Metas calculadas.'); return render(true);
+    }
+    case 'food-dia': return comer(f => { const ks = Object.keys(Food.DIAS); f.d = ks[(ks.indexOf(foodDia(S.today())) + 1) % ks.length]; f.r = {}; });
+    case 'buy-clear': S.db.settings.compras = {}; S.save(); return render();
     case 'export': return exportar();
     case 'import': return $('#impfile').click();
     case 'reset': if (confirm('Apagar TODOS os registros deste navegador?') && confirm('Tem certeza? Sem backup, não dá para desfazer.')) { S.wipe(); render(true); toast('Dados apagados.'); } return;

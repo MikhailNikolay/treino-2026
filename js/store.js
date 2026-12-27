@@ -21,7 +21,7 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 function blank() { return {v: 3, sessions: {}, cardio: {}, body: {}, settings: {}, active: null, meta: {criado: Date.now()}}; }
 function normalize(d) {
   d.v = 3;
-  for (const k of ['sessions', 'cardio', 'body', 'settings', 'meta']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
+  for (const k of ['sessions', 'cardio', 'body', 'food', 'settings', 'meta']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
   d.settings = {...DEFAULTS, ...d.settings};
   d.settings.troca = {...(d.settings.troca || {})};
   if (d.active === undefined) d.active = null;
@@ -99,7 +99,7 @@ export function mergeV2(d, old) {
 }
 function mergeV3(d, o) {
   let n = 0;
-  for (const k of ['sessions', 'cardio', 'body']) {
+  for (const k of ['sessions', 'cardio', 'body', 'food']) {
     for (const [id, r] of Object.entries(o[k] || {})) {
       const mine = d[k][id];
       if (!mine || (r.updatedAt || 0) > (mine.updatedAt || 0)) { d[k][id] = r; n++; }
@@ -184,10 +184,25 @@ export function levelInfo(xp) {
   return {lvl, into: xp - base, need, titulo: LEVELS[Math.min(lvl - 1, LEVELS.length - 1)]};
 }
 
+// ---------- peso e dados para a alimentação ----------
+export function pesoAtual() {
+  let d0 = '', v = 0;
+  for (const [d, b] of Object.entries(db.body)) if (b && !b.deleted && b.peso > 0 && d >= d0) { d0 = d; v = b.peso; }
+  return v;
+}
+export function setPeso(v) {
+  const d = today(), b = {...(db.body[d] || {}), peso: v, updatedAt: Date.now()};
+  delete b.deleted; db.body[d] = b; save();
+}
+export function perfil() {
+  const s = db.settings;
+  return {peso: pesoAtual(), altura: s.altura, idade: s.nasc ? new Date().getFullYear() - s.nasc : 0, sexo: s.sexo || 'm', treinos: s.metaForca, objetivo: s.objetivo || 'manter'};
+}
+
 // ---------- sincronização entre aparelhos ----------
 // Cada registro (treino, cárdio, medida) sobe com a hora em que foi alterado; vale sempre o mais novo.
 export const SYNC_URL = 'https://treino-sync.lamamuniz2304.workers.dev/sync';
-const SYNCED = ['metaForca', 'metaCardio', 'cardioMin', 'cardioKm', 'troca'];
+const SYNCED = ['metaForca', 'metaCardio', 'cardioMin', 'cardioKm', 'troca', 'altura', 'nasc', 'sexo', 'objetivo'];
 const ALFA = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const normCode = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 export const validCode = s => /^[2-9A-HJ-NP-Z]{12}$/.test(s);
@@ -198,7 +213,7 @@ export function touchS() { db.settings.ts = Date.now(); }
 
 function dirty(desde) {
   const out = [];
-  for (const k of ['sessions', 'cardio', 'body']) {
+  for (const k of ['sessions', 'cardio', 'body', 'food']) {
     for (const [id, r] of Object.entries(db[k])) { const ts = r.updatedAt || 1; if (ts > desde) out.push({k, id, ts, d: JSON.stringify(r)}); }
   }
   const s = db.settings;
@@ -226,7 +241,7 @@ function applyRemote(recs) {
       if (r.ts > (db.settings.ts || 0)) { for (const k of SYNCED) if (d[k] !== undefined) db.settings[k] = d[k]; db.settings.ts = r.ts; n++; }
       continue;
     }
-    if (!['sessions', 'cardio', 'body'].includes(r.k)) continue;
+    if (!['sessions', 'cardio', 'body', 'food'].includes(r.k)) continue;
     const mine = db[r.k][r.id];
     if (!mine) { db[r.k][r.id] = d; n++; continue; }
     const mt = mine.updatedAt || 1;
@@ -274,7 +289,7 @@ export async function sync(opts = {}) {
 export function stats() {
   const t = today(), S = sessionsSorted().filter(s => s.date <= t);
   const forca = new Set(), cardio = new Set(), best = {}, bestSet = {}, prs = [];
-  const tot = {treinos: 0, series: 0, volume: 0, min: 0, km: 0, cardioDias: 0, seg: 0};
+  const tot = {treinos: 0, series: 0, volume: 0, min: 0, km: 0, cardioDias: 0, seg: 0, protDias: 0};
   let xp = 0;
   const WK = {}, agg = k => WK[k] || (WK[k] = {prs: 0, esf: 0, ws: new Set(), km: 0, longo: 0, series: 0, dias: new Set()});
   for (const s of S) {
@@ -302,6 +317,11 @@ export function stats() {
     cardio.add(d); tot.cardioDias++; tot.min += c.min || 0; tot.km += c.km || 0;
     const wk = agg(monday(d)); wk.km += c.km || 0; wk.dias.add(d);
     xp += cardioMeta(c) ? 30 : 15;
+  }
+  for (const [d, f] of Object.entries(db.food)) {
+    if (d > t || !f || f.deleted || !(f.pm > 0) || !(f.p >= f.pm)) continue;
+    tot.protDias++; xp += 20;
+    if (f.cr && f.a >= (f.am || 99)) xp += 10;
   }
   // sequência: um dia de folga entre dois dias ativos não quebra; dois seguidos quebram
   const dias = [...new Set([...forca, ...cardio])].sort();

@@ -9,7 +9,7 @@
 //   CREATE INDEX rec_seq ON rec (space, seq);
 
 const ORIGINS = ['https://mikhailnikolay.github.io', 'http://localhost:8765'];
-const KINDS = ['sessions', 'cardio', 'body', 'settings'];
+const KINDS = ['sessions', 'cardio', 'body', 'food', 'settings'];
 const MAX_SPACES = 3;       // quantos códigos diferentes podem existir
 const MAX_BODY = 1500000;   // tamanho máximo de um pedido
 const MAX_RECS = 500;       // registros por pedido

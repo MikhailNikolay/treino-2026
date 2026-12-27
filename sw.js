@@ -1,5 +1,6 @@
-﻿const CACHE = 'treino-2026-v3';
-const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+﻿const CACHE = 'treino-v4';
+const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/store.js', './js/data.js',
+  './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
@@ -13,7 +14,7 @@ self.addEventListener('activate', e => {
 
 // Rede primeiro (pega atualizações); sem internet, usa o cache.
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
     fetch(e.request)
       .then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })

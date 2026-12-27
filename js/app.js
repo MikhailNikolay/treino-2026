@@ -1,5 +1,6 @@
 import {EX, WORKOUTS, TIERS, WARMUP, ALT} from './data.js';
 import * as S from './store.js';
+import * as Run from './run.js';
 
 // ---------- utilidades ----------
 const $ = s => document.querySelector(s);
@@ -47,6 +48,11 @@ const P = {
   table: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M3.5 14.5h17M9.5 10v9.5"/>',
   skip: '<path d="M5 5v14l9-7zM18 5v14"/>',
   cloud: '<path d="M7 18.5h10a4 4 0 0 0 .7-7.94A6 6 0 0 0 6.05 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  som: '<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+  mudo: '<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/>',
   swap: '<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/>',
   flame: '<path d="M12 2.5c.4 3.6 5 5.6 5 11a5 5 0 0 1-10 0c0-2.2 1-3.8 1.8-5.2.5 1.3 1.2 2 2 2.5C10.6 8 10.6 5 12 2.5z" fill="currentColor" stroke="none"/>'
 };
@@ -64,7 +70,8 @@ function ring(v, max, color) {
 
 // ---------- estado da tela ----------
 const TABS = [['inicio', 'Início', 'home'], ['historico', 'Histórico', 'calendar'], ['plano', 'Plano', 'list'], ['perfil', 'Perfil', 'user']];
-const ui = {tab: 'inicio', open: false, pickW: null, month: null, edit: null, draft: null, tip: false, sw: 0, lastBeep: -1, cardioEdit: false};
+const ui = {tab: 'inicio', open: false, pickW: null, month: null, edit: null, draft: null, tip: false, sw: 0, lastBeep: -1, cardioEdit: false,
+  run: false, lock: false, watch: null, gpsErr: '', runSave: 0};
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
 S.setOnSaved((ok, quiet) => { if (!ok) toast('Não consegui salvar neste navegador. Faça um backup no Perfil.'); else if (!quiet) scheduleSync(2500); });
@@ -145,7 +152,7 @@ async function wake(on) {
     else if (!on && wl) { await wl.release(); wl = null; }
   } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ui.open) wake(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (ui.open || S.db.run)) wake(true); });
 
 function confetti() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -207,11 +214,13 @@ function cardCardio() {
   if (done && !ui.cardioEdit) {
     return `<section class="card cardio done"><div class="eyebrow">Cárdio de hoje</div>
       <div class="cardio-ok">${ic('check')}<div><b>${c.min ? fmt(c.min) + ' min' : ''}${c.min && c.km ? ' · ' : ''}${c.km ? fmt(c.km) + ' km' : ''}</b><span>${S.cardioMeta(c) ? 'Meta batida' : 'Registrado'}</span></div></div>
-      <div class="links"><button data-act="cardio-edit">Editar</button></div></section>`;
+      ${c.runs && c.runs.length ? runCard(c.runs[c.runs.length - 1]) : ''}
+      <div class="links"><button data-act="cardio-edit">Editar</button><button data-act="run-open">${S.db.run && S.db.run.ini ? 'Voltar para a corrida' : 'Correr de novo com GPS'}</button></div></section>`;
   }
   return `<section class="card cardio"><div class="eyebrow">Cárdio de hoje</div>
     <p class="mut">Meta: ${meta}</p>
-    <button class="btn sky big" data-act="cardio-meta">${ic('check')} Fiz a meta</button>
+    <button class="btn sky big" data-act="run-open">${ic('pulse')} ${S.db.run && S.db.run.ini ? 'Voltar para a corrida' : 'Correr com GPS'}</button>
+    <button class="btn big" data-act="cardio-meta">${ic('check')} Já fiz a meta</button>
     <div class="cardio-in"><label>Minutos<input id="c-min" inputmode="decimal" value="${c && c.min ? fmt(c.min) : ''}" placeholder="${fmt(s.cardioMin)}"></label>
       <label>Km<input id="c-km" inputmode="decimal" value="${c && c.km ? fmt(c.km) : ''}" placeholder="${fmt(s.cardioKm)}"></label>
       <button class="btn" data-act="cardio-save">Salvar</button></div></section>`;
@@ -445,6 +454,14 @@ function restOver(som) {
   ui.draft = null; S.saveNow(); render(true);
 }
 function tick() {
+  const r = S.db.run;
+  if (r && r.est === 'on') {
+    const now = Date.now(), s = S.db.settings;
+    Run.tique(r, now);
+    if (!r.mKm && r.dist >= s.cardioKm * 1000) { r.mKm = 1; beep(880, 150); setTimeout(() => beep(1175, 320), 170); buzz([200, 100, 200]); falar('Meta de distância batida.'); }
+    if (now - ui.runSave > 5000) { ui.runSave = now; S.saveNow(true); }
+  }
+  if (r && ui.run) paintRun();
   const a = A();
   if (!a || !ui.open) return;
   const el = $('#wk-elapsed'); if (el) el.textContent = mmss(Math.floor((Date.now() - a.start) / 1000));
@@ -512,12 +529,117 @@ function celebrate(antes, dep, sid) {
   confetti(); beep(660, 120); setTimeout(() => beep(880, 120), 130); setTimeout(() => beep(1175, 260), 260);
 }
 
+// ---------- Modo corrida (GPS) ----------
+const fmt2 = v => v.toFixed(2).replace('.', ',');
+function ritmo(sKm) { if (!(sKm > 0) || sKm > 3599) return '–'; const t = Math.round(sKm); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+function falar(txt) {
+  if (S.db.settings.voz === false || !('speechSynthesis' in window)) return;
+  try { const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+}
+function gpsStart() {
+  if (ui.watch != null) return;
+  if (!('geolocation' in navigator)) { ui.gpsErr = 'Este navegador não tem acesso ao GPS.'; return; }
+  ui.gpsErr = '';
+  ui.watch = navigator.geolocation.watchPosition(p => {
+    const r = S.db.run;
+    if (!r) return;
+    ui.gpsErr = '';
+    const ev = Run.ponto(r, {lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, speed: p.coords.speed, t: Date.now()});
+    if (ev === 'km') {
+      const n = r.splits.length, s = r.splits[n - 1];
+      beep(880, 140); setTimeout(() => beep(880, 140), 200); buzz([150, 80, 150]);
+      falar(`${n} quilômetro${n > 1 ? 's' : ''}. Último em ${Math.floor(s / 60)} minutos e ${s % 60} segundos.`);
+    }
+  }, e => {
+    ui.gpsErr = e.code === 1 ? 'Sem permissão de localização. Libere a localização para este site no navegador.' : 'Sem sinal de GPS agora. Vá para um lugar aberto.';
+    paintRun();
+  }, {enableHighAccuracy: true, maximumAge: 0, timeout: 20000});
+}
+function gpsStop() { if (ui.watch != null) { navigator.geolocation.clearWatch(ui.watch); ui.watch = null; } }
+function gpsTxt(r) {
+  if (ui.gpsErr) return ['ruim', ui.gpsErr];
+  if (r.acc == null) return ['ruim', 'Procurando sinal de GPS...'];
+  if (r.acc > Run.LIM.acc) return ['ruim', 'GPS impreciso (' + Math.round(r.acc) + ' m). Vá para um lugar aberto.'];
+  if (Date.now() - r.tfix > 12000) return ['ruim', 'Sinal de GPS perdido...'];
+  return r.acc <= 15 ? ['bom', 'GPS bom (' + Math.round(r.acc) + ' m)'] : ['medio', 'GPS fraco (' + Math.round(r.acc) + ' m)'];
+}
+function splitBar(u) {
+  const tot = Math.max(1, u.c[0] + u.a[0] + u.p + (u.x || 0)), w = v => (v / tot * 100).toFixed(1);
+  return `<div class="sbar"><i class="c" style="width:${w(u.c[0])}%"></i><i class="a" style="width:${w(u.a[0])}%"></i><i class="p" style="width:${w(u.p + (u.x || 0))}%"></i></div>
+    <div class="sleg"><span><i class="c"></i>Correndo <b>${mmss(u.c[0])}</b> · ${fmt2(u.c[1] / 1000)} km</span><span><i class="a"></i>Andando <b>${mmss(u.a[0])}</b> · ${fmt2(u.a[1] / 1000)} km</span><span><i class="p"></i>Parado <b>${mmss(u.p)}</b></span>${u.x > 10 ? `<span><i class="p"></i>Sem sinal <b>${mmss(u.x)}</b></span>` : ''}</div>`;
+}
+function rota(path) {
+  if (!path || path.length < 8) return '';
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (let i = 0; i < path.length; i += 2) { x0 = Math.min(x0, path[i]); x1 = Math.max(x1, path[i]); y0 = Math.min(y0, path[i + 1]); y1 = Math.max(y1, path[i + 1]); }
+  const W = 300, H = 150, pad = 12, k = Math.min((W - 2 * pad) / Math.max(1, x1 - x0), (H - 2 * pad) / Math.max(1, y1 - y0));
+  const ox = (W - (x1 - x0) * k) / 2, oy = (H - (y1 - y0) * k) / 2, px = i => (ox + (path[i] - x0) * k).toFixed(1), py = i => (H - oy - (path[i + 1] - y0) * k).toFixed(1);
+  let pts = '';
+  for (let i = 0; i < path.length; i += 2) pts += px(i) + ',' + py(i) + ' ';
+  const n = path.length - 2;
+  return `<svg class="rota" viewBox="0 0 ${W} ${H}" aria-label="Desenho do percurso"><polyline points="${pts}" fill="none" stroke="var(--sky)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${px(0)}" cy="${py(0)}" r="5" fill="var(--lime)"/><circle cx="${px(n)}" cy="${py(n)}" r="5" fill="var(--f2)"/></svg>`;
+}
+function runCard(u) {
+  return `<div class="runcard"><div class="stats3 sm"><div><b>${fmt2(u.m / 1000)}</b><span>km</span></div><div><b>${mmss(u.s)}</b><span>tempo</span></div><div><b>${ritmo(u.m > 20 ? u.s / (u.m / 1000) : 0)}</b><span>ritmo por km</span></div></div>
+    ${splitBar(u)}
+    ${u.sp && u.sp.length ? `<div class="kms">${u.sp.map((s, i) => `<span>km ${i + 1} <b>${mmss(s)}</b></span>`).join('')}</div>` : ''}
+    ${rota(u.path)}</div>`;
+}
+function vRun() {
+  const r = S.db.run, now = Date.now(), u = Run.resumo(r, now), s = S.db.settings, g = gpsTxt(r), on = r.est === 'on', v = Run.velAgora(r, now);
+  const pct = Math.min(100, u.m / (s.cardioKm * 1000) * 100);
+  const btns = r.est === 'pronto'
+    ? `<button class="btn pri huge" data-act="run-go">${ic('play')} Começar</button>
+       <p class="mut center" style="margin-top:14px">Deixe o site aberto e a tela ligada durante a corrida. Para guardar o celular no bolso, comece e toque em "Travar tela".</p>`
+    : on ? `<div class="run-btns"><button class="btn huge" data-act="run-pause">${ic('pause')} Pausar</button><button class="btn huge" data-act="run-lock">${ic('lock')} Travar tela</button></div>`
+    : `<div class="run-btns"><button class="btn pri huge" data-act="run-go">${ic('play')} Continuar</button><button class="btn huge" data-act="run-fim">${ic('stop')} Terminar</button></div>`;
+  return `<header class="wk-top"><button class="icon-btn" data-act="run-close" aria-label="Fechar">${ic('x')}</button>
+      <div class="gps ${g[0]}" id="run-gps"><i></i><span>${esc(g[1])}</span></div>
+      <button class="icon-btn" data-act="run-voz" aria-label="Avisos por voz">${ic(s.voz === false ? 'mudo' : 'som')}</button></header>
+    <div class="wk-body run"><div class="eyebrow">${r.est === 'pronto' ? 'Pronto para começar' : on ? 'Corrida em andamento' : 'Pausado'}</div>
+      <div class="run-big"><b id="run-km">${fmt2(u.m / 1000)}</b><span>km</span></div>
+      <div class="run-time" id="run-t">${mmss(u.s)}</div>
+      <div class="stats3"><div><b id="run-rit">${ritmo(v ? 1000 / v : 0)}</b><span>ritmo agora</span></div><div><b id="run-med">${ritmo(u.m > 20 ? u.s / (u.m / 1000) : 0)}</b><span>ritmo médio</span></div><div><b id="run-vel">${fmt(v * 3.6)}</b><span>km/h</span></div></div>
+      <div id="run-split">${splitBar(u)}</div>
+      <div class="run-meta"><div class="row between"><span class="mut sm">Meta do dia: ${fmt(s.cardioKm)} km</span><span class="mut sm" id="run-pct">${Math.round(pct)}%</span></div><div class="bar"><i id="run-bar" style="width:${pct.toFixed(1)}%"></i></div></div>
+      ${btns}</div>
+    ${ui.lock ? `<div id="lock"><div class="lock-in"><b id="lock-km">${fmt2(u.m / 1000)} km</b><span id="lock-t">${mmss(u.s)}</span><em id="lock-rit">${ritmo(u.m > 20 ? u.s / (u.m / 1000) : 0)} por km</em></div><button id="lock-btn"><i id="lock-fill"></i><span>Segure para destravar</span></button></div>` : ''}`;
+}
+function paintRun() {
+  const r = S.db.run;
+  if (!r || !ui.run || !$('#run-km')) return;
+  const now = Date.now(), u = Run.resumo(r, now), v = Run.velAgora(r, now), g = gpsTxt(r), med = ritmo(u.m > 20 ? u.s / (u.m / 1000) : 0);
+  const pct = Math.min(100, u.m / (S.db.settings.cardioKm * 1000) * 100), set = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };
+  set('#run-km', fmt2(u.m / 1000)); set('#run-t', mmss(u.s)); set('#run-rit', ritmo(v ? 1000 / v : 0)); set('#run-med', med); set('#run-vel', fmt(v * 3.6)); set('#run-pct', Math.round(pct) + '%');
+  $('#run-bar').style.width = pct.toFixed(1) + '%';
+  $('#run-split').innerHTML = splitBar(u);
+  const ge = $('#run-gps'); ge.className = 'gps ' + g[0]; set('#run-gps span', g[1]);
+  set('#lock-km', fmt2(u.m / 1000) + ' km'); set('#lock-t', mmss(u.s)); set('#lock-rit', med + ' por km');
+}
+function runClear() {
+  S.db.run = null; ui.run = false; ui.lock = false; gpsStop();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (!ui.open) wake(false);
+  S.saveNow(true);
+}
+function sheetRunFim() {
+  const u = Run.resumo(S.db.run), curto = u.m < 50 && u.s < 60;
+  openSheet(`<h3>Corrida terminada</h3>${runCard(u)}
+    ${curto ? '<p class="mut" style="margin:10px 0">Corrida curta demais para salvar.</p>' : `<button class="btn pri full" data-act="run-save">Salvar corrida</button>`}
+    <button class="btn full danger" data-act="run-del">Descartar</button>
+    <button class="btn full ghost" data-act="sheet-close">Voltar</button>`);
+}
+
 // ---------- Cárdio ----------
 function saveCardio(date, min, km) {
   const c = {updatedAt: Date.now()};
   if (min > 0) c.min = min;
   if (km > 0) c.km = km;
   if (!c.min && !c.km) c.deleted = true;
+  else if (S.db.cardio[date] && S.db.cardio[date].runs) c.runs = S.db.cardio[date].runs;
+  putCardio(date, c);
+}
+function putCardio(date, c) {
   const antes = S.stats();
   S.db.cardio[date] = c; ui.cardioEdit = false; S.saveNow();
   const dep = S.stats();
@@ -622,6 +744,7 @@ function sheetDay(ds) {
     <div class="lbl">Registrar treino neste dia</div>
     <div class="row">${['A', 'B'].map(k => `<button class="btn" data-newsess="${k}" data-date="${ds}">${WORKOUTS[k].nome}</button>`).join('')}</div>
     <div class="lbl">Cárdio</div>
+    ${S.cardioDone(c) && c.runs ? c.runs.map(runCard).join('') : ''}
     <div class="cardio-in"><label>Minutos<input id="d-min" inputmode="decimal" value="${S.cardioDone(c) && c.min ? fmt(c.min) : ''}"></label><label>Km<input id="d-km" inputmode="decimal" value="${S.cardioDone(c) && c.km ? fmt(c.km) : ''}"></label>
       <button class="btn" data-act="day-cardio" data-date="${ds}">Salvar</button></div>
     <button class="btn full ghost" data-act="sheet-close">Fechar</button>`);
@@ -693,12 +816,12 @@ function vPerfil() {
 // ---------- montar a tela ----------
 const VIEWS = {inicio: vInicio, historico: vHistorico, plano: vPlano, perfil: vPerfil};
 function render(top) {
-  const a = A(), wk = !!(a && ui.open);
-  document.body.classList.toggle('in-workout', wk);
+  const a = A(), corr = !!(ui.run && S.db.run), wk = !corr && !!(a && ui.open);
+  document.body.classList.toggle('in-workout', wk || corr);
   if (!wk || a.phase !== 'rest') document.title = 'Treino';
-  $('#app').innerHTML = wk ? vWorkout() : ui.edit ? vEditor() : VIEWS[ui.tab]();
+  $('#app').innerHTML = corr ? vRun() : wk ? vWorkout() : ui.edit ? vEditor() : VIEWS[ui.tab]();
   $('#nav').innerHTML = TABS.map(([id, n, i]) => `<button class="${!ui.edit && ui.tab === id ? 'on' : ''}" data-tab="${id}">${ic(i)}<span>${n}</span></button>`).join('');
-  const st = wk ? null : S.stats();
+  const st = wk || corr ? null : S.stats();
   $('#side-foot').innerHTML = st ? `<div class="side-streak">${ic('flame')}<b>${st.streak}</b><span>dia${st.streak === 1 ? '' : 's'}</span></div>` : '';
   if (top) window.scrollTo(0, 0);
 }
@@ -764,7 +887,7 @@ document.addEventListener('click', e => {
   const q = s => e.target.closest(s), a = A();
   let b;
   if (e.target.id === 'sheet-bg') return closeSheet();
-  if ((b = q('[data-tab]'))) { ui.tab = b.dataset.tab; ui.edit = null; ui.open = false; closeSheet(); return render(true); }
+  if ((b = q('[data-tab]'))) { ui.tab = b.dataset.tab; ui.edit = null; ui.open = false; ui.run = false; closeSheet(); return render(true); }
   if ((b = q('[data-tier]'))) { S.db.settings.tier = +b.dataset.tier; S.save(); return render(); }
   if ((b = q('[data-step]')) && a) {
     const d = getDraft(a), k = b.dataset.step, v = Math.max(0, (S.num(d[k]) || 0) + +b.dataset.d);
@@ -863,6 +986,20 @@ document.addEventListener('click', e => {
     case 'sync-now': return void doSync(true);
     case 'sync-copy': { const c = S.fmtCode(S.db.meta.sync.code); if (navigator.clipboard) navigator.clipboard.writeText(c).then(() => toast('Código copiado.'), () => toast(c)); else toast(c); return; }
     case 'sync-off': if (confirm('Desconectar este aparelho? Os registros continuam aqui, mas param de ir para o outro aparelho.')) { delete S.db.meta.sync; syncSt = ''; S.saveNow(true); render(); } return;
+    case 'run-open': if (!S.db.run) S.db.run = Run.novo(); ui.run = true; ui.lock = false; gpsStart(); wake(true); return render(true);
+    case 'run-go': { const r = S.db.run, primeira = !r.ini; audio(); Run.iniciar(r, Date.now()); if (primeira) falar('Corrida iniciada.'); S.saveNow(true); return render(); }
+    case 'run-pause': Run.pausar(S.db.run, Date.now()); S.saveNow(true); return render();
+    case 'run-lock': ui.lock = true; try { document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {} return render();
+    case 'run-voz': S.db.settings.voz = S.db.settings.voz === false; S.save(); if (S.db.settings.voz) falar('Avisos por voz ligados.'); return render();
+    case 'run-close': if (S.db.run && S.db.run.est === 'pronto') runClear(); else ui.run = false; return render(true);
+    case 'run-fim': return sheetRunFim();
+    case 'run-del': if (confirm('Descartar esta corrida? Ela não será salva.')) { runClear(); closeSheet(); render(true); } return;
+    case 'run-save': {
+      const r = S.db.run, u = Run.resumo(r), date = S.iso(new Date(r.ini)), old = S.db.cardio[date], base = S.cardioDone(old) ? old : {};
+      const c = {min: Math.round(((base.min || 0) + u.s / 60) * 10) / 10, km: Math.round(((base.km || 0) + u.m / 1000) * 100) / 100, runs: [...(base.runs || []), u].slice(-6), updatedAt: Date.now()};
+      runClear(); closeSheet(); ui.tab = 'inicio';
+      return putCardio(date, c);
+    }
     case 'export': return exportar();
     case 'import': return $('#impfile').click();
     case 'reset': if (confirm('Apagar TODOS os registros deste navegador?') && confirm('Tem certeza? Sem backup, não dá para desfazer.')) { S.wipe(); render(true); toast('Dados apagados.'); } return;
@@ -871,7 +1008,17 @@ document.addEventListener('click', e => {
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (S.db.run) { if (S.db.run.est === 'pronto') S.db.run = null; else { S.db.run.k = null; S.db.run.anc = null; gpsStart(); } }
 render();
+let lockT = null;
+const lockCancel = () => { clearTimeout(lockT); const f = $('#lock-fill'); if (f) f.classList.remove('go'); };
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('#lock-btn')) return;
+  const f = $('#lock-fill'); if (f) f.classList.add('go');
+  lockT = setTimeout(() => { ui.lock = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); render(); }, 1300);
+});
+document.addEventListener('pointerup', lockCancel);
+document.addEventListener('pointercancel', lockCancel);
 doSync();
 setInterval(() => { if (document.visibilityState === 'visible') doSync(); }, 120000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(600); });

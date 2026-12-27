@@ -4,7 +4,7 @@ import {EX, WORKOUTS, TIERS, BADGES, LEVELS, MISSOES} from './data.js';
 const KEY = 'treino_v3';
 const OLD_KEY = 'treino2026_v2';
 const V2_DIA = {1: 'A', 2: 'B', 3: 'C', 5: 'D'};
-const DEFAULTS = {metaForca: 4, metaCardio: 5, cardioMin: 12, cardioKm: 2.1, tier: 35, som: true, notif: false};
+const DEFAULTS = {metaForca: 4, metaCardio: 5, cardioMin: 12, cardioKm: 2.1, tier: 35, som: true, notif: false, voz: true};
 
 // ---------- datas ----------
 const pad = n => String(n).padStart(2, '0');
@@ -25,6 +25,7 @@ function normalize(d) {
   d.settings = {...DEFAULTS, ...d.settings};
   d.settings.troca = {...(d.settings.troca || {})};
   if (d.active === undefined) d.active = null;
+  if (d.run === undefined) d.run = null;
   return d;
 }
 function load() {
@@ -118,7 +119,7 @@ export function importText(txt) {
   return n;
 }
 export function exportText() {
-  const {active, meta, ...rest} = db, {sync: fora, ...m} = meta;
+  const {active, run, meta, ...rest} = db, {sync: fora, ...m} = meta;
   return JSON.stringify({...rest, meta: m, exportado: new Date().toISOString()});
 }
 

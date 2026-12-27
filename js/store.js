@@ -40,9 +40,9 @@ export let db = load();
 
 let saveT, onSaved = () => {};
 export function setOnSaved(fn) { onSaved = fn; }
-export function saveNow() {
+export function saveNow(quiet) {
   clearTimeout(saveT);
-  try { localStorage.setItem(KEY, JSON.stringify(db)); onSaved(true); } catch (e) { onSaved(false); }
+  try { localStorage.setItem(KEY, JSON.stringify(db)); onSaved(true, quiet); } catch (e) { onSaved(false, quiet); }
 }
 export function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 200); }
 export function wipe() { localStorage.removeItem(KEY); db = normalize(blank()); saveNow(); }
@@ -113,10 +113,14 @@ export function importText(txt) {
   if (o && o.v === 3 && o.sessions) n = mergeV3(db, o);
   else if (o && o.days) n = mergeV2(db, o);
   else throw new Error('formato');
+  if (db.meta.sync) db.meta.sync.pushedAt = 0;
   saveNow();
   return n;
 }
-export function exportText() { const {active, ...rest} = db; return JSON.stringify({...rest, exportado: new Date().toISOString()}); }
+export function exportText() {
+  const {active, meta, ...rest} = db, {sync: fora, ...m} = meta;
+  return JSON.stringify({...rest, meta: m, exportado: new Date().toISOString()});
+}
 
 // ---------- consultas ----------
 export const exName = id => (EX[id] && EX[id].n) || id;
@@ -177,6 +181,91 @@ export function levelInfo(xp) {
   let lvl = 1, need = 200, base = 0;
   while (xp >= base + need) { base += need; lvl++; need = 200 + 100 * (lvl - 1); }
   return {lvl, into: xp - base, need, titulo: LEVELS[Math.min(lvl - 1, LEVELS.length - 1)]};
+}
+
+// ---------- sincronização entre aparelhos ----------
+// Cada registro (treino, cárdio, medida) sobe com a hora em que foi alterado; vale sempre o mais novo.
+export const SYNC_URL = 'https://treino-sync.lamamuniz2304.workers.dev/sync';
+const SYNCED = ['metaForca', 'metaCardio', 'cardioMin', 'cardioKm', 'troca'];
+const ALFA = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const normCode = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+export const validCode = s => /^[2-9A-HJ-NP-Z]{12}$/.test(s);
+export const fmtCode = s => s.replace(/(.{4})(?=.)/g, '$1-');
+export function newCode() { const a = new Uint8Array(12); crypto.getRandomValues(a); return Array.from(a, x => ALFA[x % 32]).join(''); }
+export function setS(k, v) { db.settings[k] = v; if (SYNCED.includes(k)) db.settings.ts = Date.now(); save(); }
+export function touchS() { db.settings.ts = Date.now(); }
+
+function dirty(desde) {
+  const out = [];
+  for (const k of ['sessions', 'cardio', 'body']) {
+    for (const [id, r] of Object.entries(db[k])) { const ts = r.updatedAt || 1; if (ts > desde) out.push({k, id, ts, d: JSON.stringify(r)}); }
+  }
+  const s = db.settings;
+  if ((s.ts || 0) > desde) { const d = {}; for (const k of SYNCED) d[k] = s[k]; out.push({k: 'settings', id: 'main', ts: s.ts, d: JSON.stringify(d)}); }
+  return out;
+}
+// Dois aparelhos podem ter o mesmo dia do site antigo com exercícios diferentes: junta em vez de escolher um.
+function unir(novo, velho) {
+  const items = novo.items.map(x => ({...x})), porEx = new Map(items.map(x => [x.ex, x]));
+  for (const it of velho.items) {
+    const o = porEx.get(it.ex);
+    if (!o) items.push(it);
+    else if (it.sets.length > o.sets.length) Object.assign(o, it, o.note && !it.note ? {note: o.note} : {});
+    else if (!o.note && it.note) o.note = it.note;
+  }
+  return {...velho, ...novo, items};
+}
+function applyRemote(recs) {
+  let n = 0;
+  for (const r of recs) {
+    let d;
+    try { d = JSON.parse(r.d); } catch (e) { continue; }
+    if (!d || typeof d !== 'object') continue;
+    if (r.k === 'settings') {
+      if (r.ts > (db.settings.ts || 0)) { for (const k of SYNCED) if (d[k] !== undefined) db.settings[k] = d[k]; db.settings.ts = r.ts; n++; }
+      continue;
+    }
+    if (!['sessions', 'cardio', 'body'].includes(r.k)) continue;
+    const mine = db[r.k][r.id];
+    if (!mine) { db[r.k][r.id] = d; n++; continue; }
+    const mt = mine.updatedAt || 1;
+    if (r.k === 'sessions' && r.id.startsWith('v2-') && !mine.deleted && !d.deleted && !mine.ed && !d.ed && mine.items && d.items) {
+      const sa = JSON.stringify(mine.items), sb = JSON.stringify(d.items);
+      if (sa !== sb) {
+        const meuNovo = mt > r.ts || (mt === r.ts && sa > sb), u = meuNovo ? unir(mine, d) : unir(d, mine), su = JSON.stringify(u.items);
+        if (su === sb) { if (r.ts > mt) { db.sessions[r.id] = d; n++; } }
+        else if (su !== sa) { u.updatedAt = Date.now(); db.sessions[r.id] = u; n++; }
+        continue;
+      }
+    }
+    if (r.ts > mt) { db[r.k][r.id] = d; n++; }
+  }
+  return n;
+}
+let sincronizando = false;
+export async function sync(opts = {}) {
+  const m = db.meta.sync;
+  if (!m || !m.code || sincronizando) return null;
+  sincronizando = true;
+  try {
+    const t0 = Date.now(), fila = dirty(m.pushedAt || 0);
+    let since = m.since || 0, changed = 0, mais = true, criar = !!opts.criar;
+    while (mais || fila.length) {
+      const parte = [];
+      let tam = 0;
+      while (fila.length && parte.length < 300 && tam + fila[0].d.length < 900000) { tam += fila[0].d.length; parte.push(fila.shift()); }
+      if (!parte.length && fila.length) fila.shift();   // registro grande demais: pula
+      const res = await fetch(SYNC_URL, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: m.code, since, criar, recs: parte})});
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) throw Object.assign(new Error(j.erro || 'falha'), {erro: j.erro || 'falha'});
+      changed += applyRemote(j.recs || []);
+      since = j.seq; mais = !!j.mais; criar = false;
+    }
+    if (db.meta.sync !== m) return null;   // desconectou no meio
+    m.since = since; m.pushedAt = t0; m.last = Date.now();
+    saveNow(true);
+    return {changed};
+  } finally { sincronizando = false; }
 }
 
 // Tudo o que é "jogo" (XP, sequência, recordes, conquistas) é calculado a partir dos registros.

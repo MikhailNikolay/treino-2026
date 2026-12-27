@@ -46,6 +46,7 @@ const P = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>',
   table: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M3.5 14.5h17M9.5 10v9.5"/>',
   skip: '<path d="M5 5v14l9-7zM18 5v14"/>',
+  cloud: '<path d="M7 18.5h10a4 4 0 0 0 .7-7.94A6 6 0 0 0 6.05 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
   swap: '<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/>',
   flame: '<path d="M12 2.5c.4 3.6 5 5.6 5 11a5 5 0 0 1-10 0c0-2.2 1-3.8 1.8-5.2.5 1.3 1.2 2 2 2.5C10.6 8 10.6 5 12 2.5z" fill="currentColor" stroke="none"/>'
 };
@@ -66,7 +67,58 @@ const TABS = [['inicio', 'Início', 'home'], ['historico', 'Histórico', 'calend
 const ui = {tab: 'inicio', open: false, pickW: null, month: null, edit: null, draft: null, tip: false, sw: 0, lastBeep: -1, cardioEdit: false};
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
-S.setOnSaved(ok => { if (!ok) toast('Não consegui salvar neste navegador. Faça um backup no Perfil.'); });
+S.setOnSaved((ok, quiet) => { if (!ok) toast('Não consegui salvar neste navegador. Faça um backup no Perfil.'); else if (!quiet) scheduleSync(2500); });
+
+// ---------- sincronização ----------
+let syncT = null, syncSt = '', syncErr = '';
+const quando = ts => { const d = new Date(ts), h = d.toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}); return S.iso(d) === S.today() ? 'hoje às ' + h : 'em ' + br(S.iso(d)) + ' às ' + h; };
+function syncTxt() {
+  const m = S.db.meta.sync;
+  if (!m) return '';
+  if (syncSt === 'indo') return 'Sincronizando...';
+  if (syncSt === 'erro') return 'Sem conexão com a sincronização agora. O que você marcar fica guardado aqui e sobe quando a conexão voltar.';
+  return m.last ? 'Sincronizado ' + quando(m.last) + '.' : 'Ainda não sincronizou.';
+}
+function paintSync() {
+  const i = $('#sync-ind'), t = $('#sync-status');
+  if (i) i.className = 'sync-ind ' + syncSt;
+  if (t) t.textContent = syncTxt();
+}
+function scheduleSync(ms) { if (!S.db.meta.sync) return; clearTimeout(syncT); syncT = setTimeout(() => doSync(), ms); }
+async function doSync(manual, opts) {
+  if (!S.db.meta.sync) return false;
+  clearTimeout(syncT);
+  syncSt = 'indo'; paintSync();
+  try {
+    const r = await S.sync(opts);
+    syncSt = 'ok'; syncErr = '';
+    const digitando = ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName);
+    if (r && r.changed && !ui.open && !ui.edit && !digitando && !$('#sheet').classList.contains('on')) render(); else paintSync();
+    if (r && r.changed) scheduleSync(3000);   // se juntou algo aqui, manda de volta
+    if (manual) toast(r && r.changed ? `Sincronizado. ${r.changed} registro${r.changed === 1 ? '' : 's'} recebido${r.changed === 1 ? '' : 's'}.` : 'Tudo sincronizado.');
+    return true;
+  } catch (e) {
+    syncSt = 'erro'; syncErr = e.erro || 'rede'; paintSync();
+    if (manual) toast('Não consegui sincronizar agora. Confira a internet.');
+    return false;
+  }
+}
+function cardSync() {
+  const m = S.db.meta.sync;
+  if (!m) {
+    return `<section class="card"><div class="eyebrow">Celular e computador juntos</div>
+      <p class="mut">Com um código, o que você marcar num aparelho aparece no outro sozinho. Crie o código em um aparelho e digite o mesmo código no outro.</p>
+      <button class="btn pri" data-act="sync-new" style="margin-top:14px">Criar meu código</button>
+      <div class="lbl">Já criou em outro aparelho? Digite o código aqui:</div>
+      <div class="sync-join"><input id="sync-code" placeholder="XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="20"><button class="btn" data-act="sync-join">Conectar</button></div></section>`;
+  }
+  return `<section class="card"><div class="eyebrow">Celular e computador juntos</div>
+    <div class="sync-code">${S.fmtCode(m.code)}</div>
+    <p class="mut" id="sync-status">${syncTxt()}</p>
+    <p class="mut sm" style="margin-top:8px">Digite este código no outro aparelho, em Perfil. Quem tiver o código vê seus registros, então não passe para ninguém.</p>
+    <div class="row" style="margin-top:14px"><button class="btn pri" data-act="sync-now">Sincronizar agora</button><button class="btn" data-act="sync-copy">Copiar código</button></div>
+    <div class="links"><button class="danger" data-act="sync-off">Desconectar este aparelho</button></div></section>`;
+}
 
 function openSheet(html, cls = '') { $('#sheet').className = 'on ' + cls; $('#sheet').innerHTML = html; $('#sheet-bg').classList.add('on'); }
 function closeSheet() { $('#sheet').className = ''; $('#sheet-bg').classList.remove('on'); }
@@ -201,7 +253,8 @@ function vInicio() {
   const oi = h < 5 ? 'Boa madrugada' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
   const fl = !st.streak ? 'off' : st.gap === 0 ? 'on' : 'warm';
   return `<header class="top"><div><h1>${oi}</h1><p class="mut">${DIAN[new Date().getDay()]}, ${new Date().getDate()} de ${MES[new Date().getMonth()].toLowerCase()}</p></div>
-      <button class="lvl-chip" data-tab="perfil">${ic('bolt')}<b>${st.xp.toLocaleString('pt-BR')}</b> XP</button></header>
+      <div class="top-r">${S.db.meta.sync ? `<button class="sync-ind ${syncSt}" id="sync-ind" data-tab="perfil" aria-label="Sincronização">${ic('cloud')}</button>` : ''}
+      <button class="lvl-chip" data-tab="perfil">${ic('bolt')}<b>${st.xp.toLocaleString('pt-BR')}</b> XP</button></div></header>
     <div class="home">
       <section class="hero ${fl}"><div class="hero-main"><div class="flame-wrap">${flameSvg(fl)}</div>
         <div><div class="streak-n">${st.streak}</div><div class="streak-l">dia${st.streak === 1 ? '' : 's'} ativo${st.streak === 1 ? '' : 's'} em sequência</div></div></div>
@@ -525,6 +578,7 @@ function saveEditor() {
   if (s.w !== 'antigo') delete s.rot;
   if (isNew) s.start = S.pd(s.date).getTime() + 12 * 36e5;
   s.updatedAt = Date.now();
+  if (!isNew) s.ed = 1;
   const antes = S.stats();
   S.db.sessions[s.id] = s; S.saveNow(); ui.edit = null; ui.tab = 'historico'; ui.month = s.date.slice(0, 7);
   const dep = S.stats();
@@ -628,8 +682,9 @@ function vPerfil() {
         <div class="grid2"><label>Cárdio: minutos por dia<input inputmode="decimal" data-setn="cardioMin" value="${fmt(s.cardioMin)}"></label><label>Cárdio: km por dia<input inputmode="decimal" data-setn="cardioKm" value="${fmt(s.cardioKm)}"></label></div>
         <label class="switch"><input type="checkbox" data-setb="som" ${s.som ? 'checked' : ''}><span>Som no fim do descanso</span></label>
         <label class="switch"><input type="checkbox" data-setb="notif" ${s.notif ? 'checked' : ''}><span>Avisar o fim do descanso quando o site estiver em outra aba</span></label></section>
+      ${cardSync()}
       <section class="card"><div class="eyebrow">Backup</div>
-        <p class="mut">Seus registros ficam salvos neste navegador. Guarde uma cópia de vez em quando. Para juntar o que está em outro aparelho, faça o backup lá e use "Juntar backup" aqui: nada é apagado.</p>
+        <p class="mut">Uma cópia em arquivo, para guardar onde quiser. "Juntar backup" soma o arquivo ao que já existe aqui: nada é apagado.</p>
         <div class="row"><button class="btn pri" data-act="export">Fazer backup</button><button class="btn" data-act="import">Juntar backup</button></div>
         <div class="links"><button class="danger" data-act="reset">Apagar tudo deste navegador</button></div></section>
     </div>`;
@@ -678,7 +733,7 @@ document.addEventListener('change', e => {
     a.plan.push({ex: t.value, n: 3}); a.items.push({ex: t.value, sets: []}); a.i = a.plan.length - 1; a.phase = 'set'; ui.draft = null;
     S.saveNow(); closeSheet(); render(true);
   }
-  if (t.dataset.setn) { const v = S.num(t.value); if (v > 0) { S.db.settings[t.dataset.setn] = v; S.save(); } }
+  if (t.dataset.setn) { const v = S.num(t.value); if (v > 0) S.setS(t.dataset.setn, v); }
   if (t.dataset.setb) {
     const k = t.dataset.setb;
     S.db.settings[k] = t.checked; S.save();
@@ -727,7 +782,7 @@ document.addEventListener('click', e => {
   if ((b = q('[data-swap]')) && a) {
     const p = curP(a), base = p.orig || p.ex, id = b.dataset.swap;
     if (id === base) { delete S.db.settings.troca[base]; delete p.orig; } else { S.db.settings.troca[base] = id; p.orig = base; }
-    p.ex = id; curIt(a).ex = id; ui.draft = null; ui.tip = false; S.saveNow(); closeSheet(); toast('Exercício trocado.'); return render(true);
+    p.ex = id; curIt(a).ex = id; ui.draft = null; ui.tip = false; S.touchS(); S.saveNow(); closeSheet(); toast('Exercício trocado.'); return render(true);
   }
   if ((b = q('[data-rest]')) && a) { a.restEnd += +b.dataset.rest * 1000; a.restTotal = Math.max(a.restTotal, Math.ceil((a.restEnd - Date.now()) / 1000)); S.save(); return tick(); }
   if ((b = q('[data-borg]')) && a) { a.borg = a.borg === +b.dataset.borg ? undefined : +b.dataset.borg; a.note = $('#wk-note') ? $('#wk-note').value : a.note; S.save(); return render(); }
@@ -740,7 +795,7 @@ document.addEventListener('click', e => {
   if ((b = q('[data-sess]'))) return sheetSession(b.dataset.sess);
   if ((b = q('[data-newsess]'))) return openEditor(draftSession(b.dataset.newsess, b.dataset.date), true);
   if ((b = q('[data-mo]'))) { const [y, m] = (ui.month || S.today().slice(0, 7)).split('-').map(Number), d = new Date(y, m - 1 + +b.dataset.mo, 1); ui.month = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); return render(); }
-  if ((b = q('[data-set]'))) { S.db.settings[b.dataset.set] = +b.dataset.v; S.save(); return render(); }
+  if ((b = q('[data-set]'))) { S.setS(b.dataset.set, +b.dataset.v); return render(); }
   if ((b = q('[data-eborg]')) && ui.edit) { const v = +b.dataset.eborg; ui.edit.s.borg = ui.edit.s.borg === v ? undefined : v; return render(); }
   if (!(b = q('[data-act]'))) return;
   const act = b.dataset.act;
@@ -783,6 +838,31 @@ document.addEventListener('click', e => {
     case 'ed-save': return saveEditor();
     case 'ed-cancel': ui.edit = null; return render(true);
     case 'ed-del': if (confirm('Apagar este treino?')) { const id = ui.edit.s.id; S.db.sessions[id] = {id, deleted: true, items: [], updatedAt: Date.now()}; S.saveNow(); ui.edit = null; render(true); toast('Treino apagado.'); } return;
+    case 'sync-new': {
+      const m = S.db.meta.sync = {code: S.newCode(), since: 0, pushedAt: 0};
+      b.disabled = true;
+      doSync(false, {criar: true}).then(ok => {
+        if (!ok) { if (S.db.meta.sync === m) delete S.db.meta.sync; S.saveNow(true); toast(syncErr === 'cheio' ? 'O limite de códigos foi atingido. Use o código que já existe.' : 'Não consegui criar o código agora. Confira a internet e tente de novo.'); }
+        else toast('Código criado. Agora digite ele no outro aparelho.');
+        render();
+      });
+      return;
+    }
+    case 'sync-join': {
+      const code = S.normCode($('#sync-code').value);
+      if (!S.validCode(code)) return toast('O código tem 12 letras e números. Confira.');
+      const m = S.db.meta.sync = {code, since: 0, pushedAt: 0};
+      b.disabled = true;
+      doSync(false).then(ok => {
+        if (!ok) { if (S.db.meta.sync === m) delete S.db.meta.sync; S.saveNow(true); toast(syncErr === 'codigo_desconhecido' ? 'Esse código não existe. Confira as letras.' : 'Não consegui conectar agora. Confira a internet e tente de novo.'); }
+        else toast('Conectado. Os registros dos dois aparelhos foram juntados.');
+        render(true);
+      });
+      return;
+    }
+    case 'sync-now': return void doSync(true);
+    case 'sync-copy': { const c = S.fmtCode(S.db.meta.sync.code); if (navigator.clipboard) navigator.clipboard.writeText(c).then(() => toast('Código copiado.'), () => toast(c)); else toast(c); return; }
+    case 'sync-off': if (confirm('Desconectar este aparelho? Os registros continuam aqui, mas param de ir para o outro aparelho.')) { delete S.db.meta.sync; syncSt = ''; S.saveNow(true); render(); } return;
     case 'export': return exportar();
     case 'import': return $('#impfile').click();
     case 'reset': if (confirm('Apagar TODOS os registros deste navegador?') && confirm('Tem certeza? Sem backup, não dá para desfazer.')) { S.wipe(); render(true); toast('Dados apagados.'); } return;
@@ -791,6 +871,9 @@ document.addEventListener('click', e => {
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-if (A()) { /* treino em andamento: fica o aviso no Início */ }
 render();
+doSync();
+setInterval(() => { if (document.visibilityState === 'visible') doSync(); }, 120000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(600); });
+addEventListener('online', () => scheduleSync(600));
 if (S.db.meta.importouAntigo && !S.db.meta.avisouAntigo) { S.db.meta.avisouAntigo = true; S.saveNow(); toast(`${S.db.meta.importouAntigo} treinos do site antigo foram trazidos.`); }

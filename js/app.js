@@ -375,6 +375,13 @@ function sheetSet(k) {
     <button class="btn full danger" data-act="fx-del" data-k="${k}">Apagar esta série</button>
     <button class="btn full ghost" data-act="sheet-close">Cancelar</button>`);
 }
+function sheetTip() {
+  const a = A(), e = EX[curP(a).ex];
+  openSheet(`<h3>${esc(e.n)}</h3>
+    <div class="howto"><p>${esc(e.dica)}</p><p><b>Para deixar mais difícil:</b> ${esc(e.prog)}</p><p class="mut">Descanso entre séries: ${e.rest} s.</p>
+      <p><a href="https://www.youtube.com/results?search_query=${encodeURIComponent('como fazer ' + e.n)}" target="_blank" rel="noopener">Ver vídeos deste exercício</a></p></div>
+    <button class="btn pri full" data-act="sheet-close">Entendi</button>`);
+}
 function sheetSwap() {
   const a = A(), p = curP(a), base = p.orig || p.ex, doTreino = WORKOUTS[a.w] ? WORKOUTS[a.w].ex.map(x => x[0]) : [];
   if (curIt(a).sets.length) return toast('Você já fez séries deste. Para outro exercício, use Lista.');
@@ -407,9 +414,7 @@ function vWorkout() {
         ? stepper('s', 'Segundos', d.s, 5) + `<button class="btn sw ${ui.sw ? 'on' : ''}" data-act="wk-sw">${ic('clock')} ${ui.sw ? 'Parar cronômetro' : 'Cronometrar'}</button>`
         : quick(e, d) + stepper('r', 'Repetições', d.r, 1) + (e.load === 'corpo' ? '' : stepper('kg', kgLabel(e), d.kg, 1))}</div>
       <button class="btn pri huge" data-act="wk-done">${ic('check')} Série feita</button>
-      <div class="wk-links"><button data-act="wk-tip">${ic('info')} Como fazer</button><button data-act="wk-swap">${ic('swap')} Trocar</button><button data-act="wk-list">${ic('list')} Lista</button><button data-act="wk-skip">${ic('skip')} Pular</button></div>
-      ${ui.tip ? `<div class="tip"><p>${esc(e.dica)}</p><p><b>Para deixar mais difícil:</b> ${esc(e.prog)}</p><p class="mut">Descanso entre séries: ${e.rest} s.</p>
-        <p><a href="https://www.youtube.com/results?search_query=${encodeURIComponent('como fazer ' + e.n)}" target="_blank" rel="noopener">Ver vídeos deste exercício</a></p></div>` : ''}`;
+      <div class="wk-links"><button data-act="wk-tip">${ic('info')} Como fazer</button><button data-act="wk-swap">${ic('swap')} Trocar</button><button data-act="wk-list">${ic('list')} Lista</button><button data-act="wk-skip">${ic('skip')} Pular</button></div>`;
   } else if (a.phase === 'rest') {
     const L = a.last, it = a.items[L.i], st = it.sets[L.j], e = EX[it.ex], c = 2 * Math.PI * 88;
     const completo = !pendente(a, L.i), nx = completo ? proximo(a) : L.i;
@@ -1213,7 +1218,7 @@ document.addEventListener('click', e => {
     case 'wk-open': ui.open = true; audio(); wake(true); return render(true);
     case 'wk-go': a.phase = 'set'; S.saveNow(); return render(true);
     case 'wk-done': return setDone();
-    case 'wk-tip': ui.tip = !ui.tip; return render();
+    case 'wk-tip': return sheetTip();
     case 'wk-list': return sheetList();
     case 'wk-swap': return sheetSwap();
     case 'fx-save': {

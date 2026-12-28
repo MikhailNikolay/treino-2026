@@ -190,7 +190,7 @@ label input,label select{margin-top:5px}
 .quick button.on{background:var(--tx);color:#0a0c11;border-color:transparent}
 .setdots i.ok{cursor:pointer}
 .pr-banner{display:flex;align-items:center;justify-content:center;gap:8px;background:linear-gradient(90deg,#ffc400,#ff8a00);color:#231300;font-weight:900;border-radius:14px;padding:11px 16px;margin-bottom:16px;width:100%;animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
-.tip a{color:var(--sky);font-weight:700}
+.howto a{color:var(--sky);font-weight:700}
 .mis{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
 .mis:last-of-type{border:0}
 .mis-ck{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;flex:none}
@@ -366,7 +366,7 @@ label input,label select{margin-top:5px}
 .wk-links button{display:flex;align-items:center;gap:5px;color:var(--mut);font-weight:600;font-size:13.5px;padding:8px 4px}
 .wk-links button:hover{color:var(--tx)}
 .wk-links .ic{width:17px;height:17px}
-.tip{background:var(--s2);border-radius:14px;padding:14px;margin-top:10px;font-size:15px;display:grid;gap:8px;color:#d3d9e4}
+.howto{background:var(--s2);border-radius:14px;padding:14px;margin:10px 0 14px;font-size:15px;display:grid;gap:8px;color:#d3d9e4}
 .wk-body.rest{align-items:center;text-align:center}
 .rest-ring{position:relative;width:min(250px,64vw);margin:6px auto 18px}
 .rest-ring .ring-bg,.rest-ring .ring-fg{stroke-width:10}
